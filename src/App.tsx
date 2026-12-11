@@ -11,6 +11,12 @@ import type {
   UploadedImage,
 } from './types';
 import { MAX_SELECTED_LANGUAGES, findLanguageByCode } from './data/languages';
+import {
+  getAllHistoryTasks,
+  saveHistoryTask,
+  deleteHistoryTask,
+  clearAllHistoryTasks,
+} from './utils/historyDb';
 import { TopNav } from './components/TopNav';
 import { ControlPanel } from './components/ControlPanel';
 import { WorkspaceCanvas } from './components/WorkspaceCanvas';
@@ -137,7 +143,6 @@ export function App() {
 
   const [sourceImage, setSourceImage] = useState<UploadedImage | null>(null);
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
-  const [activeTaskSourceUrl, setActiveTaskSourceUrl] = useState<string | undefined>(undefined);
   const [selectedLangCodes, setSelectedLangCodes] = useState<string[]>([]);
   const [resolution, setResolution] = useState<ResolutionTier>('2K');
   const [countPerPair, setCountPerPair] = useState<number>(1);
@@ -182,11 +187,9 @@ export function App() {
       })
       .catch(() => {});
 
-    fetch('/api/history')
-      .then((r) => r.json())
-      .then((data) => {
-        if (Array.isArray(data?.items)) setHistoryItems(data.items);
-      })
+    // Load private local browser history from IndexedDB
+    getAllHistoryTasks()
+      .then((items) => setHistoryItems(items))
       .catch(() => {});
   }, []);
 
@@ -231,7 +234,6 @@ export function App() {
       const loaded = await readImageFile(firstImage);
       setSourceImage(loaded);
       setActiveTaskId(null);
-      setActiveTaskSourceUrl(undefined);
       setResults([]);
       setSelectedLangCodes([]);
       showToast(`已加载图片「${loaded.name}」`, 'success');
@@ -273,7 +275,6 @@ export function App() {
         const loaded = await readImageFile(file);
         setSourceImage(loaded);
         setActiveTaskId(null);
-        setActiveTaskSourceUrl(undefined);
         setResults([]);
         setSelectedLangCodes([]);
         showToast(`已加载测试样例「${preset.title}」`, 'success');
@@ -398,8 +399,7 @@ export function App() {
     async (
       taskId: string,
       allResults: TranslationResultItem[],
-      srcImg: UploadedImage,
-      existingSourceUrl?: string
+      srcImg: UploadedImage
     ) => {
       const succeeded = allResults.filter((i) => i && i.status === 'success' && i.outputUrl);
       if (succeeded.length === 0) return;
@@ -418,7 +418,7 @@ export function App() {
         model: effectiveImageModel,
         resolution,
         sourceThumb: thumb,
-        sourceUrl: existingSourceUrl,
+        sourceDataUri: srcImg.dataUri,
         sourceName: srcImg.name,
         keepWords,
         customPrompt,
@@ -439,25 +439,10 @@ export function App() {
       };
 
       try {
-        const res = await fetch('/api/history', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(
-            existingSourceUrl
-              ? historyEntry
-              : { ...historyEntry, sourceDataUri: srcImg.dataUri }
-          ),
-        });
-        const data = await res.json();
-        if (Array.isArray(data?.items)) {
-          setHistoryItems(data.items);
-          const savedItem = data.items.find((it: HistoryTask) => it.id === taskId);
-          if (savedItem?.sourceUrl) {
-            setActiveTaskSourceUrl(savedItem.sourceUrl);
-          }
-        }
+        const items = await saveHistoryTask(historyEntry);
+        setHistoryItems(items);
       } catch {
-        // non-fatal
+        // IndexedDB quota or disabled in private mode; non-fatal
       }
     },
     [effectiveImageModel, resolution, keepWords, customPrompt]
@@ -544,7 +529,7 @@ export function App() {
       showToast(`完成：新增 ${newlySucceeded.length}/${queue.length} 张已生成`, 'success');
       setSelectedLangCodes([]);
       const mergedResults = [...existingResults, ...finishedItems.filter(Boolean)];
-      await persistProjectHistory(taskId, mergedResults, sourceImage, activeTaskSourceUrl);
+      await persistProjectHistory(taskId, mergedResults, sourceImage);
     } else {
       showToast('全部生成失败，请查看卡片内错误提示', 'error');
     }
@@ -561,7 +546,7 @@ export function App() {
       const taskId = activeTaskId || `task_${Date.now()}`;
       if (!activeTaskId) setActiveTaskId(taskId);
       const updatedAll = results.map((r) => (r.id === item.id ? done : r));
-      await persistProjectHistory(taskId, updatedAll, sourceImage, activeTaskSourceUrl);
+      await persistProjectHistory(taskId, updatedAll, sourceImage);
     }
   };
 
@@ -569,7 +554,6 @@ export function App() {
     if (isGenerating) return;
     setSourceImage(null);
     setActiveTaskId(null);
-    setActiveTaskSourceUrl(undefined);
     setResults([]);
     setSelectedLangCodes([]);
     setKeepWords('');
@@ -577,44 +561,27 @@ export function App() {
   };
 
   const handleRestoreHistoryTask = async (task: HistoryTask) => {
+    const rawSourceUri = task.sourceDataUri || task.sourceThumb;
     let resolvedSource: UploadedImage | null = null;
 
-    // Load full-resolution source image (or fallback to saved thumbnail) as a valid Base64 Data URI
-    if (task.sourceUrl) {
-      try {
-        const res = await fetch(task.sourceUrl);
-        if (res.ok) {
-          const blob = await res.blob();
-          const file = new File([blob], task.sourceName || 'source.png', {
-            type: blob.type || 'image/png',
-          });
-          resolvedSource = await readImageFile(file);
-        }
-      } catch {
-        // fallback below
-      }
-    }
-
-    if (!resolvedSource && task.sourceThumb) {
+    if (rawSourceUri) {
       const dims = await new Promise<{ width: number; height: number }>((resolve) => {
         const img = new Image();
         img.onload = () => resolve({ width: img.naturalWidth, height: img.naturalHeight });
         img.onerror = () => resolve({ width: 0, height: 0 });
-        img.src = task.sourceThumb;
+        img.src = rawSourceUri;
       });
       resolvedSource = {
         id: `hist_src_${task.id}`,
-        name: task.sourceName || 'source.jpg',
-        dataUri: task.sourceThumb,
+        name: task.sourceName || 'source.png',
+        dataUri: rawSourceUri,
         width: dims.width,
         height: dims.height,
-        sizeBytes: Math.round((task.sourceThumb.length * 3) / 4),
+        sizeBytes: Math.round((rawSourceUri.length * 3) / 4),
       };
     }
 
     setActiveTaskId(task.id);
-    setActiveTaskSourceUrl(task.sourceUrl);
-
     if (resolvedSource) {
       setSourceImage(resolvedSource);
     }
@@ -625,12 +592,9 @@ export function App() {
       setResolution(task.resolution);
     }
 
-    const effectiveSourceUri =
-      resolvedSource?.dataUri || task.sourceUrl || task.sourceThumb;
-
     const restoredResults: TranslationResultItem[] = task.results.map((r) => ({
       ...r,
-      sourceDataUri: effectiveSourceUri,
+      sourceDataUri: rawSourceUri,
       status: 'success',
       createdAt: task.createdAt,
     }));
@@ -639,15 +603,17 @@ export function App() {
   };
 
   const handleDeleteHistory = async (id: string) => {
-    const res = await fetch(`/api/history/${id}`, { method: 'DELETE' });
-    const data = await res.json();
-    if (Array.isArray(data?.items)) setHistoryItems(data.items);
+    const items = await deleteHistoryTask(id);
+    setHistoryItems(items);
+    if (activeTaskId === id) {
+      setActiveTaskId(null);
+    }
   };
 
   const handleClearHistory = async () => {
-    const res = await fetch('/api/history', { method: 'DELETE' });
-    const data = await res.json();
-    if (Array.isArray(data?.items)) setHistoryItems(data.items);
+    const items = await clearAllHistoryTasks();
+    setHistoryItems(items);
+    setActiveTaskId(null);
   };
 
   return (
@@ -678,7 +644,6 @@ export function App() {
           onRemoveImage={() => {
             setSourceImage(null);
             setActiveTaskId(null);
-            setActiveTaskSourceUrl(undefined);
             setResults([]);
           }}
           selectedLangCodes={selectedLangCodes}
@@ -718,7 +683,6 @@ export function App() {
           onRemoveSourceImage={() => {
             setSourceImage(null);
             setActiveTaskId(null);
-            setActiveTaskSourceUrl(undefined);
             setResults([]);
           }}
           onSelectSample={handleSelectSample}

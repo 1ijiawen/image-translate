@@ -107,7 +107,7 @@ export interface HistoryTask {
   model: string;
   resolution: ResolutionTier;
   sourceThumb: string;
-  sourceUrl?: string;
+  sourceDataUri?: string;
   sourceName: string;
   keepWords?: string;
   customPrompt?: string;

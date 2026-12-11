@@ -36,7 +36,7 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
               任务历史 ({items.length})
             </h3>
             <p className="text-[11.5px] text-[#71717A]">
-              结果已保存在本地，可随时回看或下载
+              仅保存在当前浏览器本地（不存服务器），他人不可见
             </p>
           </div>
           <div className="flex items-center gap-1.5">

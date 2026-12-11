@@ -41,7 +41,24 @@ interface WorkspaceCanvasProps {
   onOpenSettings: () => void;
 }
 
-function triggerFileDownload(url: string, filename: string) {
+async function triggerFileDownload(url: string, filename: string) {
+  try {
+    if (url.startsWith('data:')) {
+      const resp = await fetch(url);
+      const blob = await resp.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
+      return;
+    }
+  } catch {
+    // fallback below
+  }
   const a = document.createElement('a');
   a.href = url;
   a.download = filename;

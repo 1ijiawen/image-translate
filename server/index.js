@@ -3,6 +3,7 @@ import express from 'express';
 import cors from 'cors';
 import path from 'node:path';
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import {
   getProviderCatalog,
@@ -11,16 +12,6 @@ import {
   listProviderModels,
   testProviderVisionModel,
 } from './providers/index.js';
-import {
-  OUTPUTS_DIR,
-  ensureStorageDirs,
-  saveGeneratedImage,
-  saveDataUriImage,
-  readHistory,
-  appendHistoryEntry,
-  deleteHistoryEntry,
-  clearHistory,
-} from './storage.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
@@ -32,17 +23,33 @@ const app = express();
 app.use(cors());
 app.use(express.json({ limit: '50mb' }));
 
-await ensureStorageDirs();
+/**
+ * Fetch remote image in memory and convert directly to Data URI (zero disk writes).
+ */
+async function resolveOutputDataUri({ remoteUrl, b64Json }) {
+  if (b64Json) {
+    return `data:image/png;base64,${b64Json}`;
+  }
+  if (remoteUrl) {
+    const res = await fetch(remoteUrl, { signal: AbortSignal.timeout(45000) });
+    if (!res.ok) {
+      throw new Error(`拉取豆包生成图片失败 (${res.status})`);
+    }
+    const contentType = (res.headers.get('content-type') || 'image/png').split(';')[0].trim();
+    const mime = contentType.startsWith('image/') ? contentType : 'image/png';
+    const arrayBuffer = await res.arrayBuffer();
+    const base64 = Buffer.from(arrayBuffer).toString('base64');
+    return `data:${mime};base64,${base64}`;
+  }
+  throw new Error('模型未返回有效图片数据');
+}
 
-// Serve locally persisted generated images
-app.use('/outputs', express.static(OUTPUTS_DIR, { maxAge: '7d' }));
-
-// Health check endpoint for PaaS platforms (Zeabur / Render / Railway)
+// Health check endpoint
 app.get('/api/health', (_req, res) => {
-  res.json({ ok: true });
+  res.json({ ok: true, stateless: true });
 });
 
-// Health & server default config (never expose raw server API key)
+// Server default config (never expose raw server API key)
 app.get('/api/config', (_req, res) => {
   res.json({
     hasServerApiKey: Boolean(process.env.ARK_API_KEY && process.env.ARK_API_KEY.trim()),
@@ -123,7 +130,7 @@ app.post('/api/test-vision-model', async (req, res) => {
   }
 });
 
-// Main image translation endpoint (1 image x 1 target language x 1 variant)
+// Stateless image translation endpoint (in-memory only, zero files written to server disk)
 app.post('/api/translate-image', async (req, res) => {
   const startedAt = Date.now();
   try {
@@ -149,24 +156,6 @@ app.post('/api/translate-image', async (req, res) => {
       return res.status(400).json({ error: '缺少目标语言配置 (targetLanguage)' });
     }
 
-    // If a local /outputs/ path is passed, convert it back to a Data URI for Ark API
-    let resolvedImageDataUri = imageDataUri;
-    if (imageDataUri.startsWith('/outputs/')) {
-      const safeName = path.basename(imageDataUri);
-      const localPath = path.join(OUTPUTS_DIR, safeName);
-      if (fs.existsSync(localPath)) {
-        const buf = fs.readFileSync(localPath);
-        const ext = path.extname(safeName).toLowerCase();
-        const mime =
-          ext === '.jpg' || ext === '.jpeg'
-            ? 'image/jpeg'
-            : ext === '.webp'
-            ? 'image/webp'
-            : 'image/png';
-        resolvedImageDataUri = `data:${mime};base64,${buf.toString('base64')}`;
-      }
-    }
-
     const effectiveKey = (apiKey && apiKey.trim()) || process.env.ARK_API_KEY || '';
     const effectiveBaseUrl =
       (baseUrl && baseUrl.trim()) ||
@@ -186,7 +175,7 @@ app.post('/api/translate-image', async (req, res) => {
       baseUrl: effectiveBaseUrl,
       imageModel: effectiveImageModel,
       visionModel: effectiveVisionModel,
-      imageDataUri: resolvedImageDataUri,
+      imageDataUri,
       targetLanguage,
       resolution,
       watermark,
@@ -195,16 +184,16 @@ app.post('/api/translate-image', async (req, res) => {
       useVisionAssist,
     });
 
-    const saved = await saveGeneratedImage({
+    const outputDataUri = await resolveOutputDataUri({
       remoteUrl: rawResult.remoteUrl,
       b64Json: rawResult.b64Json,
-      prefix: `tr_${targetLanguage.code}`,
     });
 
+    const id = `tr_${targetLanguage.code}_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+
     res.json({
-      id: saved.id,
-      outputUrl: saved.outputUrl,
-      remoteUrl: rawResult.remoteUrl,
+      id,
+      outputUrl: outputDataUri,
       size: rawResult.size,
       prompt: rawResult.prompt,
       textPairs: rawResult.textPairs || [],
@@ -221,60 +210,11 @@ app.post('/api/translate-image', async (req, res) => {
   }
 });
 
-// History API
-app.get('/api/history', async (_req, res) => {
-  try {
-    const list = await readHistory();
-    res.json({ items: list });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-app.post('/api/history', async (req, res) => {
-  try {
-    const entry = { ...(req.body || {}) };
-    if (!entry || !entry.id) {
-      return res.status(400).json({ error: '无效的历史记录数据' });
-    }
-    // Persist full-resolution source image to outputs/ so history zoom compare stays sharp
-    if (typeof entry.sourceDataUri === 'string' && entry.sourceDataUri.startsWith('data:image/')) {
-      const savedSource = await saveDataUriImage(entry.sourceDataUri, 'src');
-      if (savedSource) {
-        entry.sourceUrl = savedSource.outputUrl;
-      }
-      delete entry.sourceDataUri;
-    }
-    const items = await appendHistoryEntry(entry);
-    res.json({ items });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-app.delete('/api/history/:id', async (req, res) => {
-  try {
-    const items = await deleteHistoryEntry(req.params.id);
-    res.json({ items });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-app.delete('/api/history', async (_req, res) => {
-  try {
-    const items = await clearHistory();
-    res.json({ items });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
 // Serve built SPA in production mode
 if (fs.existsSync(DIST_DIR)) {
   app.use(express.static(DIST_DIR));
   app.get('*', (req, res, next) => {
-    if (req.path.startsWith('/api/') || req.path.startsWith('/outputs/')) {
+    if (req.path.startsWith('/api/')) {
       return next();
     }
     res.sendFile(path.join(DIST_DIR, 'index.html'));
@@ -282,5 +222,5 @@ if (fs.existsSync(DIST_DIR)) {
 }
 
 app.listen(PORT, HOST, () => {
-  console.log(`[ImageTranslate Server] Running at http://${HOST}:${PORT}`);
+  console.log(`[ImageTranslate Server] Stateless mode running at http://${HOST}:${PORT}`);
 });
