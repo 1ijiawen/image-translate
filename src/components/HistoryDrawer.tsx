@@ -1,0 +1,153 @@
+import React from 'react';
+import { X, Trash2, Clock, FolderOpen, ArrowUpRight } from 'lucide-react';
+import type { HistoryTask } from '../types';
+
+interface HistoryDrawerProps {
+  open: boolean;
+  items: HistoryTask[];
+  onClose: () => void;
+  onRestoreTask: (task: HistoryTask) => void;
+  onDeleteTask: (id: string) => void;
+  onClearAll: () => void;
+}
+
+export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
+  open,
+  items,
+  onClose,
+  onRestoreTask,
+  onDeleteTask,
+  onClearAll,
+}) => {
+  if (!open) return null;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-black/35 backdrop-blur-[1px] flex justify-end"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-md bg-white h-full shadow-2xl flex flex-col border-l border-[#E5E5E0]"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="px-5 py-3.5 border-b border-[#EFEFEC] flex items-center justify-between">
+          <div>
+            <h3 className="text-[15px] font-semibold text-[#18181B]">
+              任务历史 ({items.length})
+            </h3>
+            <p className="text-[11.5px] text-[#71717A]">
+              结果已保存在本地，可随时回看或下载
+            </p>
+          </div>
+          <div className="flex items-center gap-1.5">
+            {items.length > 0 && (
+              <button
+                type="button"
+                onClick={onClearAll}
+                className="px-2.5 py-1 rounded-md text-[12px] text-rose-600 hover:bg-rose-50 font-medium cursor-pointer"
+              >
+                清空
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="w-8 h-8 rounded-lg hover:bg-[#F4F4F2] flex items-center justify-center text-[#71717A] cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
+          {items.length === 0 ? (
+            <div className="py-16 text-center flex flex-col items-center gap-2 text-[#A1A1AA]">
+              <FolderOpen className="w-9 h-9 text-[#D4D4CE]" />
+              <div className="text-[13px] font-medium text-[#71717A]">
+                暂无历史记录
+              </div>
+            </div>
+          ) : (
+            items.map((task) => (
+              <div
+                key={task.id}
+                className="p-3 rounded-xl border border-[#E5E5E0] hover:border-[#0F766E] bg-[#FAFAF8] transition-colors"
+              >
+                <div className="flex items-start gap-3">
+                  <div className="w-14 h-14 rounded-lg overflow-hidden bg-white border border-[#E5E5E0] shrink-0">
+                    {task.sourceThumb ? (
+                      <img
+                        src={task.sourceThumb}
+                        alt={task.sourceName}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <div className="w-full h-full bg-[#F4F4F2]" />
+                    )}
+                  </div>
+
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[13px] font-semibold text-[#18181B] truncate">
+                        {task.sourceName}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => onDeleteTask(task.id)}
+                        title="删除"
+                        className="text-[#A1A1AA] hover:text-rose-600 p-1 rounded cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+
+                    <div className="mt-1 flex flex-wrap gap-1">
+                      {task.languages.slice(0, 5).map((lang) => (
+                        <span
+                          key={lang.code}
+                          className="text-[10.5px] px-1.5 py-0.5 rounded bg-white border border-[#E5E5E0] text-[#3F3F46]"
+                        >
+                          {lang.name.replace('（简体）', '')}
+                        </span>
+                      ))}
+                      {task.languages.length > 5 && (
+                        <span className="text-[10.5px] px-1.5 py-0.5 rounded bg-[#EFEFEC] text-[#71717A]">
+                          +{task.languages.length - 5}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="mt-2 flex items-center justify-between text-[11px] text-[#71717A]">
+                      <span className="inline-flex items-center gap-1 font-mono">
+                        <Clock className="w-3 h-3" />
+                        {new Date(task.createdAt).toLocaleString('zh-CN', {
+                          month: '2-digit',
+                          day: '2-digit',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
+                        · {task.resolution}
+                      </span>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onRestoreTask(task);
+                          onClose();
+                        }}
+                        className="inline-flex items-center gap-0.5 text-[#0F766E] hover:underline font-semibold cursor-pointer"
+                      >
+                        打开
+                        <ArrowUpRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

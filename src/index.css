@@ -1,0 +1,57 @@
+@import "tailwindcss";
+
+@layer base {
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Inter", sans-serif;
+    background-color: #f4f4f2;
+    color: #18181b;
+  }
+}
+
+/* Minimal scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #d6d6d1;
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #b5b5ae;
+}
+
+/* Primary action button: crisp studio carbon ink */
+.btn-studio-primary {
+  background-color: #18181b;
+  color: #ffffff;
+  transition: background-color 0.16s ease, transform 0.12s ease, box-shadow 0.16s ease;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+.btn-studio-primary:hover:not(:disabled) {
+  background-color: #27272a;
+  box-shadow: 0 4px 12px rgba(24, 24, 27, 0.16);
+}
+.btn-studio-primary:active:not(:disabled) {
+  transform: translateY(0.5px);
+}
+.btn-studio-primary:disabled {
+  background-color: #a1a1aa;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+/* Subtle neutral checkerboard for image preview */
+.checker-bg {
+  background-color: #f9f9f7;
+  background-image:
+    linear-gradient(45deg, #efefec 25%, transparent 25%),
+    linear-gradient(-45deg, #efefec 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #efefec 75%),
+    linear-gradient(-45deg, transparent 75%, #efefec 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+}
