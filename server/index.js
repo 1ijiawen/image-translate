@@ -26,6 +26,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
 const DIST_DIR = path.join(ROOT_DIR, 'dist');
 const PORT = Number(process.env.PORT || 3001);
+const HOST = process.env.HOST || '0.0.0.0';
 
 const app = express();
 app.use(cors());
@@ -35,6 +36,11 @@ await ensureStorageDirs();
 
 // Serve locally persisted generated images
 app.use('/outputs', express.static(OUTPUTS_DIR, { maxAge: '7d' }));
+
+// Health check endpoint for PaaS platforms (Zeabur / Render / Railway)
+app.get('/api/health', (_req, res) => {
+  res.json({ ok: true });
+});
 
 // Health & server default config (never expose raw server API key)
 app.get('/api/config', (_req, res) => {
@@ -275,6 +281,6 @@ if (fs.existsSync(DIST_DIR)) {
   });
 }
 
-app.listen(PORT, '127.0.0.1', () => {
-  console.log(`[ImageTranslate Server] Running at http://127.0.0.1:${PORT}`);
+app.listen(PORT, HOST, () => {
+  console.log(`[ImageTranslate Server] Running at http://${HOST}:${PORT}`);
 });
