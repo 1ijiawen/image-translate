@@ -99,7 +99,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
   };
 
   return (
-    <aside className="w-[332px] bg-white border-r border-[#E5E5E0] flex flex-col shrink-0 h-full overflow-hidden">
+    <aside className="w-full md:w-[332px] bg-white border-b md:border-b-0 md:border-r border-[#E5E5E0] flex flex-col shrink-0 md:h-full md:overflow-hidden">
       <input
         ref={fileInputRef}
         type="file"
@@ -113,7 +113,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
         }}
       />
 
-      <div className="flex-1 overflow-y-auto px-4 py-4 space-y-5">
+      <div className="md:flex-1 md:overflow-y-auto px-4 py-4 space-y-5">
         {/* 1. Single Source Image Card */}
         <section>
           <div className="flex items-center justify-between mb-2">

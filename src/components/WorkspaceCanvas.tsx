@@ -1,4 +1,4 @@
-import React, { useMemo, useState, useEffect } from 'react';
+import React, { useMemo, useState, useEffect, useRef } from 'react';
 import JSZip from 'jszip';
 import {
   Download,
@@ -17,6 +17,8 @@ import {
   Image as ImageIcon,
   History,
   ZoomIn,
+  ZoomOut,
+  RotateCcw,
 } from 'lucide-react';
 import type {
   HistoryTask,
@@ -26,7 +28,6 @@ import type {
 } from '../types';
 import { SAMPLE_PRESETS } from '../data/samples';
 import { CompareSlider } from './CompareSlider';
-import { ImageZoomModal } from './ImageZoomModal';
 
 interface WorkspaceCanvasProps {
   sourceImage: UploadedImage | null;
@@ -82,9 +83,28 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
   const [selectedLangFilter, setSelectedLangFilter] = useState<string>('all');
   const [lightboxItem, setLightboxItem] = useState<TranslationResultItem | null>(null);
   const [showPromptPanel, setShowPromptPanel] = useState(false);
-  const [sourceZoomOpen, setSourceZoomOpen] = useState(false);
   const [zipping, setZipping] = useState(false);
   const [stageDragging, setStageDragging] = useState(false);
+
+  // Inline zoom & pan state for State 2 (pre-generation source preview)
+  const [previewScale, setPreviewScale] = useState(1);
+  const [previewOffset, setPreviewOffset] = useState({ x: 0, y: 0 });
+  const [previewPanning, setPreviewPanning] = useState(false);
+  const panStartRef = useRef({ x: 0, y: 0, ox: 0, oy: 0 });
+
+  useEffect(() => {
+    setPreviewScale(1);
+    setPreviewOffset({ x: 0, y: 0 });
+    setPreviewPanning(false);
+  }, [sourceImage?.id]);
+
+  const applyPreviewScale = (next: number) => {
+    const clamped = Math.min(5, Math.max(1, Number(next.toFixed(2))));
+    setPreviewScale(clamped);
+    if (clamped <= 1) {
+      setPreviewOffset({ x: 0, y: 0 });
+    }
+  };
 
   // ESC closes comparison lightbox
   useEffect(() => {
@@ -168,7 +188,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
             onSelectFiles(e.dataTransfer.files);
           }
         }}
-        className="flex-1 flex flex-col items-center justify-center p-6 lg:p-10 min-w-0 h-full overflow-auto bg-[#F4F4F2]"
+        className="flex-1 flex flex-col items-center justify-center p-4 sm:p-6 lg:p-10 min-w-0 md:h-full md:overflow-auto studio-dot-grid"
       >
         <div className="w-full max-w-2xl space-y-6">
           {/* Centered Functional Dropzone */}
@@ -282,26 +302,59 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
     );
   }
 
-  // State 2: Single Uploaded Source Preview (before generation)
+  // State 2: Single Uploaded Source Preview (before generation) with inline wheel zoom & pan
   if (sourceImage && results.length === 0) {
     return (
-      <main className="flex-1 flex flex-col min-w-0 h-full overflow-hidden bg-[#F4F4F2]">
-        <div className="h-11 px-5 bg-white border-b border-[#E5E5E0] flex items-center justify-between text-[12.5px] shrink-0">
-          <div className="flex items-center gap-2.5">
-            <span className="font-semibold text-[#18181B]">待翻译原图</span>
-            <span className="text-[11.5px] font-mono text-[#71717A]">
+      <main className="flex-1 flex flex-col min-w-0 md:h-full md:overflow-hidden studio-dot-grid">
+        <div className="min-h-11 py-2 px-4 md:px-5 bg-white border-b border-[#E5E5E0] flex flex-wrap items-center justify-between gap-2 text-[12.5px] shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="font-semibold text-[#18181B] shrink-0">待翻译原图</span>
+            <span className="text-[11.5px] font-mono text-[#71717A] truncate">
               {sourceImage.name} · {sourceImage.width}×{sourceImage.height}
             </span>
           </div>
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setSourceZoomOpen(true)}
-              className="px-2.5 py-1 rounded-lg border border-[#E5E5E0] bg-[#FAFAF8] hover:bg-[#F4F4F2] text-[#18181B] text-[12px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-            >
-              <ZoomIn className="w-3.5 h-3.5" />
-              放大查看
-            </button>
+            <span className="hidden lg:inline text-[11px] text-[#A1A1AA]">
+              滚轮缩放{previewScale > 1 ? ' · 拖拽平移' : ''}
+            </span>
+            <div className="inline-flex items-center rounded-lg border border-[#E5E5E0] bg-[#FAFAF8] p-0.5">
+              <button
+                type="button"
+                disabled={previewScale <= 1}
+                onClick={() => applyPreviewScale(previewScale - 0.5)}
+                title="缩小"
+                className="w-6 h-6 rounded-md hover:bg-[#EFEFEC] text-[#3F3F46] flex items-center justify-center cursor-pointer disabled:opacity-40"
+              >
+                <ZoomOut className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => applyPreviewScale(1)}
+                title="重置为 100%"
+                className="px-1.5 text-[11.5px] font-mono text-[#18181B] min-w-[44px] text-center hover:text-[#0F766E] cursor-pointer"
+              >
+                {Math.round(previewScale * 100)}%
+              </button>
+              <button
+                type="button"
+                disabled={previewScale >= 5}
+                onClick={() => applyPreviewScale(previewScale + 0.5)}
+                title="放大"
+                className="w-6 h-6 rounded-md hover:bg-[#EFEFEC] text-[#3F3F46] flex items-center justify-center cursor-pointer disabled:opacity-40"
+              >
+                <ZoomIn className="w-3.5 h-3.5" />
+              </button>
+              {previewScale > 1 && (
+                <button
+                  type="button"
+                  onClick={() => applyPreviewScale(1)}
+                  title="恢复原比例"
+                  className="w-6 h-6 rounded-md hover:bg-[#EFEFEC] text-[#71717A] hover:text-[#18181B] flex items-center justify-center cursor-pointer"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                </button>
+              )}
+            </div>
             <button
               type="button"
               onClick={onRemoveSourceImage}
@@ -313,49 +366,65 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
           </div>
         </div>
 
-        <div className="flex-1 overflow-hidden p-5 flex items-center justify-center">
-          <div className="w-full h-full max-w-4xl bg-white rounded-xl border border-[#E5E5E0] overflow-hidden flex flex-col">
+        <div className="flex-1 md:overflow-hidden p-4 md:p-5 flex items-center justify-center">
+          <div className="w-full min-h-[300px] md:h-full max-w-4xl bg-white rounded-xl border border-[#E5E5E0] overflow-hidden flex flex-col">
             <div
-              onClick={() => setSourceZoomOpen(true)}
-              title="点击放大查看原图细节"
-              className="relative flex-1 checker-bg flex items-center justify-center overflow-hidden p-4 cursor-zoom-in group"
+              onWheel={(e) => {
+                e.preventDefault();
+                const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+                applyPreviewScale(previewScale * factor);
+              }}
+              onDoubleClick={() => applyPreviewScale(previewScale > 1 ? 1 : 2)}
+              onPointerDown={(e) => {
+                if (previewScale <= 1) return;
+                e.currentTarget.setPointerCapture(e.pointerId);
+                setPreviewPanning(true);
+                panStartRef.current = {
+                  x: e.clientX,
+                  y: e.clientY,
+                  ox: previewOffset.x,
+                  oy: previewOffset.y,
+                };
+              }}
+              onPointerMove={(e) => {
+                if (!previewPanning) return;
+                setPreviewOffset({
+                  x: panStartRef.current.ox + (e.clientX - panStartRef.current.x),
+                  y: panStartRef.current.oy + (e.clientY - panStartRef.current.y),
+                });
+              }}
+              onPointerUp={() => setPreviewPanning(false)}
+              onPointerCancel={() => setPreviewPanning(false)}
+              className={`relative flex-1 checker-bg flex items-center justify-center overflow-hidden p-4 select-none touch-none ${
+                previewScale > 1
+                  ? previewPanning
+                    ? 'cursor-grabbing'
+                    : 'cursor-grab'
+                  : 'cursor-zoom-in'
+              }`}
             >
               <img
                 src={sourceImage.dataUri}
                 alt={sourceImage.name}
-                className="max-h-full max-w-full object-contain"
-              />
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setSourceZoomOpen(true);
+                draggable={false}
+                style={{
+                  transform: `translate3d(${previewOffset.x}px, ${previewOffset.y}px, 0) scale(${previewScale})`,
+                  transition: previewPanning ? 'none' : 'transform 120ms ease-out',
                 }}
-                className="absolute bottom-3 right-3 px-2.5 py-1.5 rounded-lg bg-[#18181B]/80 hover:bg-[#18181B] text-white text-[12px] font-medium inline-flex items-center gap-1.5 opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
-              >
-                <Maximize2 className="w-3.5 h-3.5" />
-                点击放大
-              </button>
+                className="max-h-full max-w-full object-contain pointer-events-none"
+              />
             </div>
           </div>
         </div>
-
-        <ImageZoomModal
-          open={sourceZoomOpen}
-          src={sourceImage.dataUri}
-          title={sourceImage.name}
-          subtitle={`${sourceImage.width} × ${sourceImage.height}`}
-          onClose={() => setSourceZoomOpen(false)}
-        />
       </main>
     );
   }
 
   // State 3: Translation Results Workspace
   return (
-    <main className="flex-1 flex flex-col min-w-0 h-full overflow-hidden bg-[#F4F4F2]">
+    <main className="flex-1 flex flex-col min-w-0 md:h-full md:overflow-hidden studio-dot-grid">
       {/* Unified Minimal Results Toolbar */}
-      <div className="px-5 py-2.5 bg-white border-b border-[#E5E5E0] flex flex-wrap items-center justify-between gap-3 shrink-0">
+      <div className="px-4 md:px-5 py-2.5 bg-white border-b border-[#E5E5E0] flex flex-wrap items-center justify-between gap-3 shrink-0">
         {/* Language Filter Pills */}
         <div className="flex items-center gap-1.5 overflow-x-auto">
           <button
@@ -470,13 +539,23 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                           (item.error.includes('ModelNotOpen') ||
                             item.error.includes('has not activated the model'))
                       );
+                      const isRateLimit = Boolean(
+                        item.error &&
+                          (item.error.includes('[429]') ||
+                            item.error.includes('频率限制') ||
+                            item.error.toLowerCase().includes('ratelimit'))
+                      );
                       return (
                         <div className="p-5 text-center flex flex-col items-center justify-center gap-2.5 max-w-sm">
                           <div className="w-10 h-10 rounded-full bg-rose-50 text-rose-600 flex items-center justify-center">
                             <AlertTriangle className="w-5 h-5" />
                           </div>
                           <div className="text-[13px] font-semibold text-[#18181B]">
-                            {isModelNotOpen ? '当前账号尚未开通该模型' : '生成失败'}
+                            {isModelNotOpen
+                              ? '当前账号尚未开通该模型'
+                              : isRateLimit
+                                ? '触发接口频率限制 (429)'
+                                : '生成失败'}
                           </div>
                           <p className="text-[11.5px] text-rose-700 bg-rose-50 border border-rose-100 rounded-lg px-3 py-2 break-all leading-relaxed font-mono">
                             {item.error || '请求失败'}
@@ -502,6 +581,16 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                                   切换
                                 </button>
                               </>
+                            )}
+                            {isRateLimit && (
+                              <button
+                                type="button"
+                                onClick={onOpenSettings}
+                                className="px-2.5 py-1.5 rounded-lg border border-[#E5E5E0] bg-white hover:bg-[#F4F4F2] text-[#18181B] text-[12px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <SlidersHorizontal className="w-3 h-3" />
+                                调整并发
+                              </button>
                             )}
                             <button
                               type="button"

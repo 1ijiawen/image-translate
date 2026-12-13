@@ -15,6 +15,7 @@ import {
   Wand2,
 } from 'lucide-react';
 import type {
+  ModelAvailability,
   ModelSettings,
   RemoteModelItem,
   RemoteModelsResponse,
@@ -42,6 +43,24 @@ const CATEGORY_META: Record<
   other: { label: '其他', badgeClass: 'bg-[#F4F4F2] text-[#71717A]' },
 };
 
+const AVAILABILITY_META: Record<
+  Exclude<ModelAvailability, 'unknown'>,
+  { label: string; badgeClass: string }
+> = {
+  available: {
+    label: '已开通',
+    badgeClass: 'bg-teal-50 text-[#0F766E] border border-teal-200/80',
+  },
+  not_open: {
+    label: '未开通',
+    badgeClass: 'bg-rose-50 text-rose-700 border border-rose-200/80',
+  },
+  unavailable: {
+    label: '不可用',
+    badgeClass: 'bg-amber-50 text-amber-800 border border-amber-200/80',
+  },
+};
+
 export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
   open,
   settings,
@@ -58,9 +77,6 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
     ok: boolean;
     message: string;
   } | null>(null);
-  const [modelTab, setModelTab] = useState<'account-image' | 'account-all' | 'presets'>(
-    'presets'
-  );
   const [modelSearch, setModelSearch] = useState('');
   const [testingVision, setTestingVision] = useState(false);
   const [visionTestResult, setVisionTestResult] = useState<{
@@ -68,6 +84,48 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
     message: string;
   } | null>(null);
   const visionTestSeqRef = useRef(0);
+  const [probedImageMap, setProbedImageMap] = useState<
+    Record<string, { availability: ModelAvailability; message?: string }>
+  >({});
+  const [probingImageId, setProbingImageId] = useState<string | null>(null);
+
+  const probeImageModel = useCallback(
+    async (
+      targetModel: string,
+      targetProvider: string,
+      targetKey: string,
+      targetBaseUrl: string
+    ) => {
+      if (!targetModel.trim()) return;
+      setProbingImageId(targetModel);
+      try {
+        const res = await fetch('/api/test-image-model', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            provider: targetProvider,
+            apiKey: targetKey,
+            baseUrl: targetBaseUrl,
+            imageModel: targetModel,
+          }),
+        });
+        const data = await res.json();
+        const availability: ModelAvailability = data?.availability || (data?.ok ? 'available' : 'unknown');
+        setProbedImageMap((prev) => ({
+          ...prev,
+          [targetModel]: {
+            availability,
+            message: data?.message,
+          },
+        }));
+      } catch {
+        // ignore transient probe errors
+      } finally {
+        setProbingImageId((curr) => (curr === targetModel ? null : curr));
+      }
+    },
+    []
+  );
 
   const runTestVisionModel = useCallback(
     async (
@@ -139,19 +197,37 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
           });
         }
         if (data.ok) {
-          if (data.imageModels.length > 0) setModelTab('account-image');
-          else if (data.allModels.length > 0) setModelTab('account-all');
+          setDraft((prev) => {
+            let nextImage = prev.imageModel;
+            let nextVision = prev.visionModel;
 
-          // Auto-select a live vision model if current visionModel isn't in account's returned models
-          if (data.visionModels.length > 0) {
-            setDraft((prev) => {
-              const existsInAccount = data.allModels.some((m) => m.id === prev.visionModel);
-              const nextVision = existsInAccount ? prev.visionModel : data.visionModels[0].id;
+            const firstAvailableImage = data.imageModels.find(
+              (m) => m.availability === 'available'
+            );
+            const currentImageInAll = data.allModels.find((m) => m.id === prev.imageModel);
+            if (!prev.imageModel || !currentImageInAll) {
+              nextImage = firstAvailableImage ? firstAvailableImage.id : '';
+            }
+
+            const firstAvailableVision = data.visionModels.find(
+              (m) => m.availability === 'available'
+            );
+            const visionExists = data.allModels.some((m) => m.id === prev.visionModel);
+            if (!prev.visionModel || !visionExists) {
+              nextVision = firstAvailableVision ? firstAvailableVision.id : '';
+            }
+
+            if (nextVision) {
               runTestVisionModel(nextVision, targetProvider, targetKey, targetBaseUrl);
-              if (existsInAccount) return prev;
-              return { ...prev, visionModel: nextVision };
-            });
-          }
+            } else {
+              setVisionTestResult(null);
+            }
+
+            if (nextImage === prev.imageModel && nextVision === prev.visionModel) {
+              return prev;
+            }
+            return { ...prev, imageModel: nextImage, visionModel: nextVision };
+          });
         }
       } catch (err) {
         if (showBanner) {
@@ -178,84 +254,28 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
     if (wasOpenRef.current) return;
     wasOpenRef.current = true;
 
-    setDraft(settings);
+    const hasKey = Boolean(settings.apiKey.trim() || serverConfig?.hasServerApiKey);
+    setDraft(
+      hasKey
+        ? settings
+        : { ...settings, imageModel: '', customImageModel: '', visionModel: '' }
+    );
     setStatusBanner(null);
     setVisionTestResult(null);
+    setProbedImageMap({});
     setModelSearch('');
 
-    const hasKey = Boolean(settings.apiKey.trim() || serverConfig?.hasServerApiKey);
-    if (remoteModels?.ok) {
-      if (remoteModels.imageModels.length > 0) setModelTab('account-image');
-      else if (remoteModels.allModels.length > 0) setModelTab('account-all');
-      else setModelTab('presets');
-    } else if (hasKey) {
+    if (!remoteModels?.ok && hasKey) {
       fetchAvailableModels(settings.provider, settings.apiKey, settings.baseUrl, false);
-    } else {
-      setModelTab('presets');
+    } else if (hasKey && settings.visionModel) {
+      runTestVisionModel(
+        settings.visionModel,
+        settings.provider,
+        settings.apiKey,
+        settings.baseUrl
+      );
     }
-  }, [open, settings, serverConfig, remoteModels, fetchAvailableModels]);
-
-  const doubaoProvider = serverConfig?.providers.find((p) => p.id === 'doubao');
-  const presetImageModels = useMemo(
-    () =>
-      doubaoProvider?.imageModels || [
-        {
-          id: 'doubao-seedream-5-5-261028',
-          name: 'Doubao Seedream 5.5',
-          tag: '旗舰',
-          description: '精细图层与细节保持能力强',
-          supportedResolutions: ['1K', '1.5K', '2K'] as const,
-        },
-        {
-          id: 'doubao-seedream-5-0-pro-260628',
-          name: 'Doubao Seedream 5.0 Pro',
-          tag: '推荐',
-          description: '文字重绘与多语言排版精度强',
-          supportedResolutions: ['1K', '1.5K', '2K'] as const,
-        },
-        {
-          id: 'doubao-seedream-5-0-flash-260915',
-          name: 'Doubao Seedream 5.0 Flash',
-          tag: '极速',
-          description: '高性价比快速版本',
-          supportedResolutions: ['1K', '1.5K', '2K'] as const,
-        },
-        {
-          id: 'doubao-seedream-5-0-260128',
-          name: 'Doubao Seedream 5.0 Lite',
-          tag: '高清',
-          description: '支持 2K/3K/4K 高分辨率输出',
-          supportedResolutions: ['2K', '3K', '4K'] as const,
-        },
-        {
-          id: 'doubao-seedream-4-5-251128',
-          name: 'Doubao Seedream 4.5',
-          tag: '稳定',
-          description: '排版美感优秀',
-          supportedResolutions: ['2K', '4K'] as const,
-        },
-        {
-          id: 'doubao-seedream-4-0-250828',
-          name: 'Doubao Seedream 4.0',
-          tag: '经典',
-          description: '经典通用图生图编辑',
-          supportedResolutions: ['1K', '2K', '4K'] as const,
-        },
-      ],
-    [doubaoProvider]
-  );
-
-  const presetVisionModels = useMemo(
-    () =>
-      doubaoProvider?.visionModels || [
-        { id: 'doubao-seed-2-1-pro-260915', name: 'Doubao Seed 2.1 Pro (多模态)', description: '' },
-        { id: 'doubao-seed-2-0-pro-260215', name: 'Doubao Seed 2.0 Pro (多模态)', description: '' },
-        { id: 'doubao-seed-2-0-lite-260428', name: 'Doubao Seed 2.0 Lite (多模态)', description: '' },
-        { id: 'doubao-seed-1-6-251015', name: 'Doubao Seed 1.6 (多模态)', description: '' },
-        { id: 'doubao-1-5-vision-pro-32k-250115', name: 'Doubao 1.5 Vision Pro', description: '' },
-      ],
-    [doubaoProvider]
-  );
+  }, [open, settings, serverConfig, remoteModels, fetchAvailableModels, runTestVisionModel]);
 
   const liveImageModels = useMemo(
     () => (remoteModels?.ok ? remoteModels.imageModels : []),
@@ -271,29 +291,78 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
   );
 
   const filteredLiveList = useMemo(() => {
-    const base = modelTab === 'account-image' ? liveImageModels : liveAllModels;
     const q = modelSearch.trim().toLowerCase();
-    if (!q) return base;
-    return base.filter(
+    if (!q) return liveImageModels;
+    return liveImageModels.filter(
       (m) =>
         m.id.toLowerCase().includes(q) ||
         m.name.toLowerCase().includes(q) ||
         m.domain.toLowerCase().includes(q)
     );
-  }, [modelTab, liveImageModels, liveAllModels, modelSearch]);
+  }, [liveImageModels, modelSearch]);
 
   const currentModelInLiveImages =
+    !draft.imageModel ||
     liveImageModels.length === 0 ||
     liveImageModels.some((m) => m.id === draft.imageModel);
 
+  const getModelAvailability = useCallback(
+    (modelId: string): { availability?: ModelAvailability; message?: string } => {
+      const fromLive = liveAllModels.find((m) => m.id === modelId);
+      if (fromLive?.availability && fromLive.availability !== 'unknown') {
+        return {
+          availability: fromLive.availability,
+          message: fromLive.availabilityMessage,
+        };
+      }
+      const fromProbe = probedImageMap[modelId];
+      if (fromProbe) {
+        return {
+          availability: fromProbe.availability,
+          message: fromProbe.message,
+        };
+      }
+      if (fromLive?.availability) {
+        return {
+          availability: fromLive.availability,
+          message: fromLive.availabilityMessage,
+        };
+      }
+      return {};
+    },
+    [liveAllModels, probedImageMap]
+  );
+
+  const availableImageModels = useMemo(
+    () =>
+      liveImageModels.filter(
+        (m) => getModelAvailability(m.id).availability === 'available'
+      ),
+    [liveImageModels, getModelAvailability]
+  );
+
+  const selectedImageStatus = useMemo(
+    () => getModelAvailability(draft.imageModel),
+    [getModelAvailability, draft.imageModel]
+  );
+
+  const firstAvailableImageModel = availableImageModels[0] || null;
+
+  const handleSelectImageModel = (modelId: string) => {
+    setDraft((prev) => ({ ...prev, imageModel: modelId }));
+    const existing = getModelAvailability(modelId);
+    if (
+      hasAnyKey &&
+      (!existing.availability || existing.availability === 'unknown')
+    ) {
+      probeImageModel(modelId, draft.provider, draft.apiKey, draft.baseUrl);
+    }
+  };
+
   const visionModelInAccount = useMemo(() => {
-    if (!remoteModels?.ok) return null;
+    if (!remoteModels?.ok || !draft.visionModel) return null;
     return remoteModels.allModels.some((m) => m.id === draft.visionModel);
   }, [remoteModels, draft.visionModel]);
-
-  const handleTestVisionModel = () => {
-    runTestVisionModel(draft.visionModel, draft.provider, draft.apiKey, draft.baseUrl);
-  };
 
   if (!open) return null;
 
@@ -376,12 +445,29 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
                 </span>
               )}
             </div>
-            <div className="flex gap-2">
+            <div className="flex flex-col sm:flex-row gap-2">
               <div className="relative flex-1">
                 <input
                   type={showKey ? 'text' : 'password'}
                   value={draft.apiKey}
-                  onChange={(e) => setDraft({ ...draft, apiKey: e.target.value })}
+                  onChange={(e) => {
+                    const nextKey = e.target.value;
+                    const willHaveKey = Boolean(nextKey.trim() || serverConfig?.hasServerApiKey);
+                    if (!willHaveKey) {
+                      setDraft({
+                        ...draft,
+                        apiKey: nextKey,
+                        imageModel: '',
+                        customImageModel: '',
+                        visionModel: '',
+                      });
+                      setStatusBanner(null);
+                      setVisionTestResult(null);
+                      setProbedImageMap({});
+                    } else {
+                      setDraft({ ...draft, apiKey: nextKey });
+                    }
+                  }}
                   placeholder={
                     serverConfig?.hasServerApiKey
                       ? '留空使用 .env 配置，或在此覆盖'
@@ -450,7 +536,7 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <label className="text-[12.5px] font-semibold text-[#27272A]">
-                  图像翻译模型
+                  图像模型
                 </label>
                 <a
                   href="https://console.volcengine.com/ark/region:ark+cn-beijing/openManagement"
@@ -479,45 +565,28 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
               )}
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="inline-flex items-center p-0.5 rounded-lg bg-[#F4F4F2] text-[12px]">
-                <button
-                  type="button"
-                  onClick={() => setModelTab('account-image')}
-                  className={`px-2.5 py-1 rounded-md font-medium transition-all cursor-pointer ${
-                    modelTab === 'account-image'
-                      ? 'bg-white text-[#18181B] shadow-2xs'
-                      : 'text-[#71717A] hover:text-[#18181B]'
-                  }`}
-                >
-                  账号图像模型 ({liveImageModels.length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setModelTab('account-all')}
-                  className={`px-2.5 py-1 rounded-md font-medium transition-all cursor-pointer ${
-                    modelTab === 'account-all'
-                      ? 'bg-white text-[#18181B] shadow-2xs'
-                      : 'text-[#71717A] hover:text-[#18181B]'
-                  }`}
-                >
-                  全部返回 ({liveAllModels.length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setModelTab('presets')}
-                  className={`px-2.5 py-1 rounded-md font-medium transition-all cursor-pointer ${
-                    modelTab === 'presets'
-                      ? 'bg-white text-[#18181B] shadow-2xs'
-                      : 'text-[#71717A] hover:text-[#18181B]'
-                  }`}
-                >
-                  豆包预设
-                </button>
-              </div>
-            </div>
+            {(selectedImageStatus.availability === 'not_open' ||
+                  selectedImageStatus.availability === 'unavailable') && (
+                  <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 flex items-start gap-2 text-[12px] text-rose-800">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+                    <div className="min-w-0 flex-1">
+                      <div className="font-semibold text-rose-900 break-words">
+                        {selectedImageStatus.availability === 'not_open'
+                          ? `当前模型 ${draft.imageModel} 尚未开通`
+                          : `当前模型 ${draft.imageModel} 不可用`}
+                      </div>
+                      <div className="text-[11.5px] text-rose-700 mt-0.5 leading-relaxed break-all">
+                        {selectedImageStatus.message ||
+                          '当前账号未在方舟控制台开通该模型服务，直接翻译将报错 [ModelNotOpen]。'}
+                      </div>
+                    </div>
+                  </div>
+                )}
 
-                {!currentModelInLiveImages && liveImageModels.length > 0 && (
+                {!currentModelInLiveImages &&
+                  liveImageModels.length > 0 &&
+                  selectedImageStatus.availability !== 'not_open' &&
+                  selectedImageStatus.availability !== 'unavailable' && (
                   <div className="px-3 py-2 rounded-lg bg-amber-50 border border-amber-200 flex flex-wrap items-center justify-between gap-2 text-[12px] text-amber-900">
                     <span>
                       当前选中 <code className="font-mono font-semibold">{draft.imageModel}</code> 不在账号图像模型列表中
@@ -525,37 +594,39 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
                     <button
                       type="button"
                       onClick={() =>
-                        setDraft({ ...draft, imageModel: liveImageModels[0].id })
+                        setDraft({
+                          ...draft,
+                          imageModel: (firstAvailableImageModel || liveImageModels[0]).id,
+                        })
                       }
                       className="px-2.5 py-1 rounded-md bg-amber-700 hover:bg-amber-800 text-white font-medium inline-flex items-center gap-1 cursor-pointer"
                     >
                       <Wand2 className="w-3 h-3" />
-                      切换为 {liveImageModels[0].id}
+                      切换为 {(firstAvailableImageModel || liveImageModels[0]).id}
                     </button>
                   </div>
                 )}
 
-                {(modelTab === 'account-image' || modelTab === 'account-all') && (
-                  <div className="space-y-2">
+                <div className="space-y-2">
                     {loadingModels ? (
                       <div className="py-7 rounded-xl border border-[#EFEFEC] bg-[#FAFAF8] flex items-center justify-center gap-2 text-[#71717A] text-[12.5px]">
                         <Loader2 className="w-4 h-4 animate-spin text-[#0F766E]" />
                         <span>拉取可用模型中...</span>
                       </div>
-                    ) : !remoteModels ? (
-                      <div className="py-6 px-4 rounded-xl border border-dashed border-[#D8D8D2] bg-[#FAFAF8] text-center text-[12.5px] text-[#71717A]">
+                    ) : !hasAnyKey || !remoteModels ? (
+                      <div className="py-7 px-4 rounded-xl border border-dashed border-[#D8D8D2] bg-[#FAFAF8] text-center text-[12.5px] text-[#71717A]">
                         {hasAnyKey
-                          ? '点击上方「验证并拉取模型」查看此 Key 下的可用模型'
-                          : '请先输入火山方舟 API Key'}
+                          ? '点击上方「验证并拉取模型」获取该账号下的可用模型，并自动选中最新版本'
+                          : '请先输入 API Key'}
                       </div>
                     ) : !remoteModels.ok ? (
                       <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-[12px] text-rose-700">
                         {remoteModels.message}
                       </div>
-                    ) : modelTab === 'account-image' && liveImageModels.length === 0 ? (
+                    ) : liveImageModels.length === 0 ? (
                       <div className="p-3.5 rounded-xl bg-amber-50/80 border border-amber-200 space-y-2 text-[12px] text-amber-900">
                         <div className="font-semibold">
-                          未检测到图像生成（Seedream）模型（接口共返回 {liveAllModels.length} 个模型）
+                          未检测到图像生成（Seedream）模型
                         </div>
                         <p className="text-amber-800 leading-relaxed">
                           如绑定的是 Coding Plan 套餐 Key，请改用平台按量 API Key，或前往方舟控制台开通 Seedream 模型。
@@ -563,8 +634,7 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
                       </div>
                     ) : (
                       <>
-                        {(modelTab === 'account-all' ? liveAllModels : liveImageModels).length >
-                          4 && (
+                        {liveImageModels.length > 4 && (
                           <div className="relative">
                             <Search className="w-3.5 h-3.5 text-[#A1A1AA] absolute left-3 top-1/2 -translate-y-1/2" />
                             <input
@@ -581,24 +651,54 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
                           {filteredLiveList.map((m) => {
                             const selected = draft.imageModel === m.id;
                             const meta = CATEGORY_META[m.category] || CATEGORY_META.other;
+                            const avInfo = getModelAvailability(m.id);
+                            const av = avInfo.availability;
+                            const avMeta =
+                              av && av !== 'unknown' ? AVAILABILITY_META[av] : null;
+                            const isBlocked = av === 'not_open' || av === 'unavailable';
+                            const isProbing = probingImageId === m.id;
                             return (
                               <button
                                 key={m.id}
                                 type="button"
-                                onClick={() => setDraft({ ...draft, imageModel: m.id })}
+                                onClick={() => handleSelectImageModel(m.id)}
+                                title={avInfo.message || m.id}
                                 className={`p-2.5 rounded-lg border text-left transition-colors cursor-pointer ${
                                   selected
-                                    ? 'border-[#0F766E] bg-teal-50/60'
-                                    : 'border-[#E5E5E0] hover:border-[#18181B] bg-white'
+                                    ? isBlocked
+                                      ? 'border-rose-400 bg-rose-50/50'
+                                      : 'border-[#0F766E] bg-teal-50/60'
+                                    : isBlocked
+                                      ? 'border-[#E5E5E0] bg-[#FAFAF8] hover:border-rose-300 opacity-80 hover:opacity-100'
+                                      : 'border-[#E5E5E0] hover:border-[#18181B] bg-white'
                                 }`}
                               >
                                 <div className="flex items-center justify-between gap-1.5">
-                                  <span className="text-[12px] font-semibold text-[#18181B] font-mono truncate">
+                                  <span
+                                    className={`text-[12px] font-semibold font-mono truncate ${
+                                      isBlocked ? 'text-[#52524E]' : 'text-[#18181B]'
+                                    }`}
+                                  >
                                     {m.id}
                                   </span>
-                                  {selected && (
-                                    <Check className="w-3.5 h-3.5 text-[#0F766E] shrink-0 stroke-[2.5]" />
-                                  )}
+                                  <div className="flex items-center gap-1 shrink-0">
+                                    {isProbing ? (
+                                      <Loader2 className="w-3 h-3 animate-spin text-[#71717A]" />
+                                    ) : avMeta ? (
+                                      <span
+                                        className={`text-[10px] px-1.5 py-0.2 rounded font-medium ${avMeta.badgeClass}`}
+                                      >
+                                        {avMeta.label}
+                                      </span>
+                                    ) : null}
+                                    {selected && (
+                                      <Check
+                                        className={`w-3.5 h-3.5 shrink-0 stroke-[2.5] ${
+                                          isBlocked ? 'text-rose-600' : 'text-[#0F766E]'
+                                        }`}
+                                      />
+                                    )}
+                                  </div>
                                 </div>
                                 <div className="mt-1 flex items-center gap-1.5 text-[10.5px]">
                                   <span
@@ -623,45 +723,6 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
                       </>
                     )}
                   </div>
-                )}
-
-                {modelTab === 'presets' && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {presetImageModels.map((m) => {
-                      const selected = draft.imageModel === m.id;
-                      const resList = 'supportedResolutions' in m ? m.supportedResolutions : undefined;
-                      return (
-                        <button
-                          key={m.id}
-                          type="button"
-                          onClick={() => setDraft({ ...draft, imageModel: m.id })}
-                          className={`p-2.5 rounded-lg border text-left transition-colors cursor-pointer ${
-                            selected
-                              ? 'border-[#0F766E] bg-teal-50/60'
-                              : 'border-[#E5E5E0] hover:border-[#18181B] bg-white'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-1">
-                            <span className="text-[12.5px] font-semibold text-[#18181B]">
-                              {m.name}
-                            </span>
-                            {selected && (
-                              <Check className="w-3.5 h-3.5 text-[#0F766E] shrink-0" />
-                            )}
-                          </div>
-                          <div className="text-[11px] text-[#71717A] font-mono mt-0.5 truncate">
-                            {m.id}
-                          </div>
-                          {resList && resList.length > 0 && (
-                            <div className="text-[10.5px] text-[#A1A1AA] font-mono mt-0.5">
-                              {resList.join(' / ')}
-                            </div>
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
           </div>
 
           {/* Vision Model & Concurrency */}
@@ -669,7 +730,7 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
             <div className="sm:col-span-7 min-w-0 space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <label className="text-[12px] font-semibold text-[#27272A]">
-                  双阶段辅助视觉模型
+                  双阶段辅助识图模型（多模态语言模型）
                 </label>
                 {visionModelInAccount === true ? (
                   <span className="text-[10.5px] px-1.5 py-0.2 rounded bg-teal-50 text-[#0F766E] font-medium shrink-0">
@@ -684,58 +745,55 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
 
               <div className="flex gap-1.5">
                 <select
-                  value={draft.visionModel}
+                  value={hasAnyKey ? draft.visionModel : ''}
+                  disabled={!hasAnyKey || (liveVisionModels.length === 0 && !draft.visionModel)}
                   onChange={(e) => {
                     const nextModel = e.target.value;
                     setDraft({ ...draft, visionModel: nextModel });
-                    if (hasAnyKey) {
+                    if (hasAnyKey && nextModel) {
                       runTestVisionModel(nextModel, draft.provider, draft.apiKey, draft.baseUrl);
                     } else {
                       setVisionTestResult(null);
                     }
                   }}
-                  className="flex-1 min-w-0 px-2.5 py-2 text-[12px] bg-[#FAFAF8] border border-[#E5E5E0] rounded-lg focus:outline-none focus:border-[#0F766E] cursor-pointer"
+                  className="flex-1 min-w-0 px-2.5 py-2 text-[12px] bg-[#FAFAF8] border border-[#E5E5E0] rounded-lg focus:outline-none focus:border-[#0F766E] cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
                 >
-                  {liveVisionModels.length > 0 && (
-                    <optgroup label={`当前 API Key 检测到的视觉模型 (${liveVisionModels.length})`}>
-                      {liveVisionModels.map((vm) => (
-                        <option key={`live_${vm.id}`} value={vm.id}>
-                          {vm.id}
-                        </option>
-                      ))}
-                    </optgroup>
-                  )}
-                  <optgroup label="豆包常用预设（需已在方舟开通）">
-                    {presetVisionModels
-                      .filter((pm) => !liveVisionModels.some((vm) => vm.id === pm.id))
-                      .map((pm) => (
-                        <option key={`preset_${pm.id}`} value={pm.id}>
-                          {pm.name} ({pm.id})
-                        </option>
-                      ))}
-                  </optgroup>
-                  {draft.visionModel &&
-                    !liveVisionModels.some((vm) => vm.id === draft.visionModel) &&
-                    !presetVisionModels.some((pm) => pm.id === draft.visionModel) && (
-                      <option value={draft.visionModel}>{draft.visionModel}</option>
-                    )}
-                </select>
-                <button
-                  type="button"
-                  disabled={testingVision || !hasAnyKey}
-                  onClick={handleTestVisionModel}
-                  title="发送极小测试图，验证该视觉模型是否已开通并支持图片输入"
-                  className="px-2.5 py-2 rounded-lg border border-[#E5E5E0] bg-white hover:bg-[#F4F4F2] text-[#18181B] text-[12px] font-medium inline-flex items-center gap-1 shrink-0 cursor-pointer disabled:opacity-45"
-                >
-                  {testingVision ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  {!hasAnyKey || (liveVisionModels.length === 0 && !draft.visionModel) ? (
+                    <option value="">请先输入 API Key</option>
                   ) : (
-                    '检测'
+                    <>
+                      {!draft.visionModel && (
+                        <option value="">暂无已开通模型，请手动选择</option>
+                      )}
+                      {liveVisionModels.map((vm) => {
+                        const statusSuffix =
+                          vm.availability === 'available'
+                            ? '（已开通）'
+                            : vm.availability === 'not_open'
+                              ? '（未开通）'
+                              : '';
+                        return (
+                          <option key={`live_${vm.id}`} value={vm.id}>
+                            {vm.id}
+                            {statusSuffix}
+                          </option>
+                        );
+                      })}
+                      {draft.visionModel &&
+                        !liveVisionModels.some((vm) => vm.id === draft.visionModel) && (
+                          <option value={draft.visionModel}>{draft.visionModel}</option>
+                        )}
+                    </>
                   )}
-                </button>
+                </select>
               </div>
 
-              {visionTestResult && (
+              {testingVision ? (
+                <div className="px-2.5 py-1.5 rounded-lg text-[11.5px] flex items-center gap-1.5 bg-[#FAFAF8] text-[#71717A] border border-[#EFEFEC]">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[#0F766E] shrink-0" />
+                  <span>正在检测模型可用性...</span>
+                </div>
+              ) : visionTestResult ? (
                 <div
                   className={`px-2.5 py-1.5 rounded-lg text-[11.5px] flex items-start gap-1.5 leading-snug overflow-hidden ${
                     visionTestResult.ok
@@ -752,7 +810,7 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
                     {visionTestResult.message}
                   </span>
                 </div>
-              )}
+              ) : null}
             </div>
 
             <div className="sm:col-span-5">
@@ -782,11 +840,23 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
 
         {/* Footer */}
         <div className="px-6 py-3 border-t border-[#EFEFEC] bg-[#FAFAF8] flex items-center justify-between gap-2 shrink-0">
-          <div className="text-[12px] text-[#71717A] truncate">
-            当前模型：
-            <span className="font-mono font-semibold text-[#18181B]">
-              {draft.imageModel}
+          <div className="text-[12px] text-[#71717A] flex items-center gap-1.5 min-w-0">
+            <span className="shrink-0">当前模型：</span>
+            <span className="font-mono font-semibold text-[#18181B] truncate">
+              {hasAnyKey && draft.imageModel ? draft.imageModel : '未选择'}
             </span>
+            {hasAnyKey &&
+              draft.imageModel &&
+              selectedImageStatus.availability &&
+              selectedImageStatus.availability !== 'unknown' && (
+                <span
+                  className={`text-[10px] px-1.5 py-0.2 rounded font-medium shrink-0 ${
+                    AVAILABILITY_META[selectedImageStatus.availability].badgeClass
+                  }`}
+                >
+                  {AVAILABILITY_META[selectedImageStatus.availability].label}
+                </span>
+              )}
           </div>
           <div className="flex items-center gap-2 shrink-0">
             <button

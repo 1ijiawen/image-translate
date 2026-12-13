@@ -3,6 +3,7 @@ import {
   translateImageWithDoubao,
   testDoubaoConnection,
   listDoubaoModels,
+  testDoubaoImageModel,
   testDoubaoVisionModel,
 } from './doubao.js';
 
@@ -31,6 +32,14 @@ export async function listProviderModels(providerId, params) {
     case 'doubao':
     default:
       return listDoubaoModels(params);
+  }
+}
+
+export async function testProviderImageModel(providerId, params) {
+  switch (providerId) {
+    case 'doubao':
+    default:
+      return testDoubaoImageModel(params);
   }
 }
 

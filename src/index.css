@@ -55,3 +55,10 @@
   background-size: 16px 16px;
   background-position: 0 0, 0 8px, 8px -8px, -8px 0;
 }
+
+/* Refined studio dot-grid canvas background */
+.studio-dot-grid {
+  background-color: #f4f4f2;
+  background-image: radial-gradient(rgba(24, 24, 27, 0.12) 1px, transparent 1px);
+  background-size: 20px 20px;
+}

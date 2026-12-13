@@ -30,10 +30,10 @@ const DEFAULT_SETTINGS: ModelSettings = {
   provider: 'doubao',
   apiKey: '',
   baseUrl: 'https://ark.cn-beijing.volces.com/api/v3',
-  imageModel: 'doubao-seedream-5-0-pro-260628',
+  imageModel: '',
   customImageModel: '',
   useCustomModel: false,
-  visionModel: 'doubao-seed-2-1-pro-260915',
+  visionModel: '',
   watermark: false,
   useVisionAssist: false,
   concurrency: 2,
@@ -44,12 +44,14 @@ function loadSavedSettings(): ModelSettings {
     const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
     if (!raw) return DEFAULT_SETTINGS;
     const merged: ModelSettings = { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
-    // Migrate legacy default vision model ID to current preset default
-    if (
-      merged.visionModel === 'doubao-seed-1-6-250615' ||
-      merged.visionModel === 'doubao-seed-2-0-pro-260215'
-    ) {
-      merged.visionModel = DEFAULT_SETTINGS.visionModel;
+    if (!merged.apiKey || !merged.apiKey.trim()) {
+      return {
+        ...merged,
+        apiKey: '',
+        imageModel: '',
+        customImageModel: '',
+        visionModel: '',
+      };
     }
     return merged;
   } catch {
@@ -144,7 +146,7 @@ export function App() {
   const [sourceImage, setSourceImage] = useState<UploadedImage | null>(null);
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
   const [selectedLangCodes, setSelectedLangCodes] = useState<string[]>([]);
-  const [resolution, setResolution] = useState<ResolutionTier>('2K');
+  const [resolution, setResolution] = useState<ResolutionTier>('1K');
   const [countPerPair, setCountPerPair] = useState<number>(1);
   const [keepWords, setKeepWords] = useState<string>('');
   const [customPrompt, setCustomPrompt] = useState<string>('');
@@ -172,6 +174,17 @@ export function App() {
     return () => clearTimeout(t);
   }, [toast]);
 
+  // Warn user before closing/refreshing the tab while translations are actively running
+  useEffect(() => {
+    if (!isGenerating) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [isGenerating]);
+
   // Load server defaults and history
   useEffect(() => {
     fetch('/api/config')
@@ -193,10 +206,13 @@ export function App() {
       .catch(() => {});
   }, []);
 
-  // Auto-fetch available models when API Key is bound
+  // Auto-fetch available models when API Key is bound, and auto-select latest available model
   useEffect(() => {
     const hasKey = Boolean(settings.apiKey.trim() || serverConfig?.hasServerApiKey);
-    if (!hasKey) return;
+    if (!hasKey) {
+      setRemoteModels(null);
+      return;
+    }
     fetch('/api/models', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -207,21 +223,80 @@ export function App() {
       }),
     })
       .then((r) => r.json())
-      .then((data: RemoteModelsResponse) => setRemoteModels(data))
+      .then((data: RemoteModelsResponse) => {
+        setRemoteModels(data);
+        if (!data?.ok) return;
+
+        setSettings((prev) => {
+          let nextImage = prev.imageModel;
+          let nextVision = prev.visionModel;
+          let changed = false;
+
+          if (data.imageModels.length > 0) {
+            const firstAvailableImage = data.imageModels.find(
+              (m) => m.availability === 'available'
+            );
+            const currentInAll = data.allModels.find((m) => m.id === prev.imageModel);
+            if (!prev.imageModel || !currentInAll) {
+              nextImage = firstAvailableImage ? firstAvailableImage.id : '';
+              if (nextImage !== prev.imageModel) changed = true;
+            }
+          } else if (prev.imageModel) {
+            nextImage = '';
+            changed = true;
+          }
+
+          if (data.visionModels.length > 0) {
+            const firstAvailableVision = data.visionModels.find(
+              (m) => m.availability === 'available'
+            );
+            const visionExists = data.allModels.some((m) => m.id === prev.visionModel);
+            if (!prev.visionModel || !visionExists) {
+              nextVision = firstAvailableVision ? firstAvailableVision.id : '';
+              if (nextVision !== prev.visionModel) changed = true;
+            }
+          } else if (prev.visionModel) {
+            nextVision = '';
+            changed = true;
+          }
+
+          if (!changed) return prev;
+          const updated = { ...prev, imageModel: nextImage, visionModel: nextVision };
+          try {
+            localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(updated));
+          } catch {
+            // ignore
+          }
+          return updated;
+        });
+      })
       .catch(() => {});
   }, [settings.apiKey, settings.baseUrl, settings.provider, serverConfig?.hasServerApiKey]);
 
   const handleSaveSettings = useCallback(
     (next: ModelSettings) => {
-      setSettings(next);
+      const hasKey = Boolean(next.apiKey.trim() || serverConfig?.hasServerApiKey);
+      const sanitized: ModelSettings = hasKey
+        ? next
+        : {
+            ...next,
+            apiKey: '',
+            imageModel: '',
+            customImageModel: '',
+            visionModel: '',
+          };
+      setSettings(sanitized);
+      if (!hasKey) {
+        setRemoteModels(null);
+      }
       try {
-        localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(next));
+        localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(sanitized));
       } catch {
         // ignore storage quota
       }
       showToast('模型配置已保存', 'success');
     },
-    [showToast]
+    [showToast, serverConfig?.hasServerApiKey]
   );
 
   const handleSelectFiles = useCallback(
@@ -331,9 +406,9 @@ export function App() {
   // Automatically keep selected resolution valid when switching models
   useEffect(() => {
     if (!supportedResolutions.includes(resolution)) {
-      const nextRes: ResolutionTier = supportedResolutions.includes('2K')
-        ? '2K'
-        : supportedResolutions[0] || '2K';
+      const nextRes: ResolutionTier = supportedResolutions.includes('1K')
+        ? '1K'
+        : supportedResolutions[0] || '1K';
       setResolution(nextRes);
     }
   }, [supportedResolutions, resolution]);
@@ -383,6 +458,28 @@ export function App() {
         return updated;
       } catch (err) {
         const msg = err instanceof Error ? err.message : '翻译请求失败';
+        const isNotOpen =
+          msg.includes('ModelNotOpen') || msg.includes('has not activated the model');
+        if (isNotOpen) {
+          setRemoteModels((prev) => {
+            if (!prev || !prev.ok) return prev;
+            const markNotOpen = (list: typeof prev.imageModels) =>
+              list.map((m) =>
+                m.id === effectiveImageModel
+                  ? {
+                      ...m,
+                      availability: 'not_open' as const,
+                      availabilityMessage: `当前账号尚未开通该模型（${effectiveImageModel}），请前往方舟开通管理开启`,
+                    }
+                  : m
+              );
+            return {
+              ...prev,
+              imageModels: markNotOpen(prev.imageModels),
+              allModels: markNotOpen(prev.allModels),
+            };
+          });
+        }
         const failed: TranslationResultItem = {
           ...item,
           status: 'error',
@@ -460,9 +557,52 @@ export function App() {
 
     const hasApiKey = Boolean(settings.apiKey.trim() || serverConfig?.hasServerApiKey);
     if (!hasApiKey) {
-      showToast('请先绑定火山方舟 API Key', 'error');
+      showToast('请先绑定 API Key 并拉取模型', 'error');
       setShowSettings(true);
       return;
+    }
+
+    if (!effectiveImageModel) {
+      showToast('请先在设置中验证 API Key 并选择图像模型', 'error');
+      setShowSettings(true);
+      return;
+    }
+
+    const activeModelMeta = remoteModels?.ok
+      ? remoteModels.imageModels.find((m) => m.id === effectiveImageModel)
+      : undefined;
+    if (
+      activeModelMeta?.availability === 'not_open' ||
+      activeModelMeta?.availability === 'unavailable'
+    ) {
+      showToast(
+        `当前图像模型「${effectiveImageModel}」尚未开通或不可用，请先切换已开通的模型`,
+        'error'
+      );
+      setShowSettings(true);
+      return;
+    }
+
+    if (settings.useVisionAssist) {
+      if (!settings.visionModel?.trim()) {
+        showToast('已开启双阶段视觉校对，请先选择已开通的多模态语言模型', 'error');
+        setShowSettings(true);
+        return;
+      }
+      const visionModelMeta = remoteModels?.ok
+        ? remoteModels.visionModels.find((m) => m.id === settings.visionModel)
+        : undefined;
+      if (
+        visionModelMeta?.availability === 'not_open' ||
+        visionModelMeta?.availability === 'unavailable'
+      ) {
+        showToast(
+          `当前双阶段辅助识图模型「${settings.visionModel}」尚未开通或不可用，请先切换已开通的模型或关闭双阶段校对`,
+          'error'
+        );
+        setShowSettings(true);
+        return;
+      }
     }
 
     const languages = selectedLangCodes
@@ -505,6 +645,7 @@ export function App() {
     const concurrency = Math.max(1, Math.min(4, settings.concurrency || 2));
     let nextIndex = 0;
     const finishedItems: TranslationResultItem[] = new Array(queue.length);
+    let persistChain = Promise.resolve();
 
     const worker = async () => {
       while (nextIndex < queue.length) {
@@ -514,12 +655,21 @@ export function App() {
         finishedItems[currentIdx] = done;
         completedCount++;
         setProgressText(`生成中 ${completedCount}/${queue.length}`);
+
+        // Persist immediately after each successful image so partial results survive crashes/closes
+        if (done.status === 'success' && done.outputUrl) {
+          const snapshot = [...existingResults, ...finishedItems.filter(Boolean)];
+          persistChain = persistChain.then(() =>
+            persistProjectHistory(taskId, snapshot, sourceImage)
+          );
+        }
       }
     };
 
     await Promise.all(
       Array.from({ length: Math.min(concurrency, queue.length) }, () => worker())
     );
+    await persistChain;
 
     setIsGenerating(false);
     setProgressText('');
@@ -528,8 +678,6 @@ export function App() {
     if (newlySucceeded.length > 0) {
       showToast(`完成：新增 ${newlySucceeded.length}/${queue.length} 张已生成`, 'success');
       setSelectedLangCodes([]);
-      const mergedResults = [...existingResults, ...finishedItems.filter(Boolean)];
-      await persistProjectHistory(taskId, mergedResults, sourceImage);
     } else {
       showToast('全部生成失败，请查看卡片内错误提示', 'error');
     }
@@ -617,7 +765,7 @@ export function App() {
   };
 
   return (
-    <div className="h-screen w-screen overflow-hidden flex flex-col bg-[#F4F4F2]">
+    <div className="min-h-screen md:h-screen w-full md:w-screen overflow-x-hidden md:overflow-hidden flex flex-col bg-[#F4F4F2]">
       <TopNav
         settings={settings}
         serverConfig={serverConfig}
@@ -636,7 +784,7 @@ export function App() {
         historyCount={historyItems.length}
       />
 
-      <div className="flex-1 flex min-h-0 overflow-hidden">
+      <div className="flex-1 flex flex-col md:flex-row md:min-h-0 md:overflow-hidden">
         <ControlPanel
           fileInputRef={fileInputRef}
           sourceImage={sourceImage}
@@ -722,7 +870,7 @@ export function App() {
 
       {/* Minimal Toast */}
       {toast && (
-        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50">
+        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 w-max max-w-[calc(100vw-2rem)]">
           <div
             className={`px-4 py-2 rounded-lg shadow-lg text-[12.5px] font-medium flex items-center gap-2.5 ${
               toast.type === 'error'

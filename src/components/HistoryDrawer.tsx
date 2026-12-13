@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { X, Trash2, Clock, FolderOpen, ArrowUpRight } from 'lucide-react';
 import type { HistoryTask } from '../types';
 
@@ -19,6 +19,16 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
   onDeleteTask,
   onClearAll,
 }) => {
+  const [confirmClearAll, setConfirmClearAll] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) {
+      setConfirmClearAll(false);
+      setConfirmDeleteId(null);
+    }
+  }, [open]);
+
   if (!open) return null;
 
   return (
@@ -40,10 +50,13 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
             </p>
           </div>
           <div className="flex items-center gap-1.5">
-            {items.length > 0 && (
+            {items.length > 0 && !confirmClearAll && (
               <button
                 type="button"
-                onClick={onClearAll}
+                onClick={() => {
+                  setConfirmDeleteId(null);
+                  setConfirmClearAll(true);
+                }}
                 className="px-2.5 py-1 rounded-md text-[12px] text-rose-600 hover:bg-rose-50 font-medium cursor-pointer"
               >
                 清空
@@ -58,6 +71,31 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
             </button>
           </div>
         </div>
+
+        {confirmClearAll && items.length > 0 && (
+          <div className="px-5 py-2.5 bg-rose-50 border-b border-rose-200 flex items-center justify-between gap-2 text-[12px] text-rose-800">
+            <span className="font-medium">确认清空全部 {items.length} 条本地历史记录？清空后无法恢复。</span>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setConfirmClearAll(false)}
+                className="px-2.5 py-1 rounded-md border border-rose-200 bg-white hover:bg-rose-100/60 text-[#3F3F46] font-medium cursor-pointer"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onClearAll();
+                  setConfirmClearAll(false);
+                }}
+                className="px-2.5 py-1 rounded-md bg-rose-600 hover:bg-rose-700 text-white font-medium cursor-pointer"
+              >
+                确认清空
+              </button>
+            </div>
+          </div>
+        )}
 
         <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
           {items.length === 0 ? (
@@ -91,14 +129,39 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
                       <span className="text-[13px] font-semibold text-[#18181B] truncate">
                         {task.sourceName}
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => onDeleteTask(task.id)}
-                        title="删除"
-                        className="text-[#A1A1AA] hover:text-rose-600 p-1 rounded cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      {confirmDeleteId === task.id ? (
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(null)}
+                            className="px-2 py-0.5 rounded text-[11px] border border-[#E5E5E0] bg-white hover:bg-[#F4F4F2] text-[#52524E] cursor-pointer"
+                          >
+                            取消
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onDeleteTask(task.id);
+                              setConfirmDeleteId(null);
+                            }}
+                            className="px-2 py-0.5 rounded text-[11px] bg-rose-600 hover:bg-rose-700 text-white font-medium cursor-pointer"
+                          >
+                            确认删除
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setConfirmClearAll(false);
+                            setConfirmDeleteId(task.id);
+                          }}
+                          title="删除"
+                          className="text-[#A1A1AA] hover:text-rose-600 p-1 rounded cursor-pointer shrink-0"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                     </div>
 
                     <div className="mt-1 flex flex-wrap gap-1">

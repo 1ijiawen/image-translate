@@ -50,6 +50,8 @@ export interface ModelOption {
   supportedResolutions?: ResolutionTier[];
 }
 
+export type ModelAvailability = 'available' | 'not_open' | 'unavailable' | 'unknown';
+
 export interface RemoteModelItem {
   id: string;
   name: string;
@@ -58,6 +60,8 @@ export interface RemoteModelItem {
   created: number;
   category: 'image' | 'vision' | 'video' | 'llm' | 'other';
   supportedResolutions?: ResolutionTier[];
+  availability?: ModelAvailability;
+  availabilityMessage?: string;
 }
 
 export interface RemoteModelsResponse {

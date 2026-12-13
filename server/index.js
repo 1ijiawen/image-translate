@@ -10,6 +10,7 @@ import {
   runImageTranslation,
   testProviderConnection,
   listProviderModels,
+  testProviderImageModel,
   testProviderVisionModel,
 } from './providers/index.js';
 
@@ -56,8 +57,8 @@ app.get('/api/config', (_req, res) => {
     defaultProvider: 'doubao',
     defaults: {
       baseUrl: process.env.ARK_BASE_URL || 'https://ark.cn-beijing.volces.com/api/v3',
-      imageModel: process.env.ARK_IMAGE_MODEL || 'doubao-seedream-5-0-pro-260628',
-      visionModel: process.env.ARK_VISION_MODEL || 'doubao-seed-2-1-pro-260915',
+      imageModel: process.env.ARK_IMAGE_MODEL || '',
+      visionModel: process.env.ARK_VISION_MODEL || '',
     },
     providers: getProviderCatalog(),
   });
@@ -105,6 +106,31 @@ app.post('/api/models', async (req, res) => {
       imageModels: [],
       visionModels: [],
       allModels: [],
+    });
+  }
+});
+
+// Zero-cost probe whether a selected image generation model is activated
+app.post('/api/test-image-model', async (req, res) => {
+  try {
+    const { provider = 'doubao', apiKey, baseUrl, imageModel } = req.body || {};
+    const effectiveKey = (apiKey && apiKey.trim()) || process.env.ARK_API_KEY || '';
+    const effectiveBaseUrl =
+      (baseUrl && baseUrl.trim()) ||
+      process.env.ARK_BASE_URL ||
+      'https://ark.cn-beijing.volces.com/api/v3';
+
+    const result = await testProviderImageModel(provider, {
+      apiKey: effectiveKey,
+      baseUrl: effectiveBaseUrl,
+      imageModel,
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({
+      ok: false,
+      availability: 'unknown',
+      message: err.message || '图像模型检测失败',
     });
   }
 });
@@ -164,11 +190,15 @@ app.post('/api/translate-image', async (req, res) => {
     const effectiveImageModel =
       (imageModel && imageModel.trim()) ||
       process.env.ARK_IMAGE_MODEL ||
-      'doubao-seedream-5-0-pro-260628';
+      '';
     const effectiveVisionModel =
       (visionModel && visionModel.trim()) ||
       process.env.ARK_VISION_MODEL ||
-      'doubao-seed-2-1-pro-260915';
+      '';
+
+    if (!effectiveImageModel) {
+      return res.status(400).json({ error: '请先在「API 与模型配置」中绑定 API Key 并拉取选择图像翻译模型' });
+    }
 
     const rawResult = await runImageTranslation(provider, {
       apiKey: effectiveKey,

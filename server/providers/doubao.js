@@ -202,11 +202,15 @@ export async function translateImageWithDoubao({
   }
 
   const resolvedBaseUrl = normalizeBaseUrl(baseUrl);
-  const resolvedImageModel = (imageModel || 'doubao-seedream-5-0-pro-260628').trim();
-  const resolvedVisionModel = (visionModel || 'doubao-seed-2-1-pro-260915').trim();
+  const resolvedImageModel = (imageModel || '').trim();
+  const resolvedVisionModel = (visionModel || '').trim();
+
+  if (!resolvedImageModel) {
+    throw new Error('未选择图像翻译模型，请先在右上角「设置」中绑定 API Key 并拉取模型。');
+  }
 
   let textPairs = [];
-  if (useVisionAssist) {
+  if (useVisionAssist && resolvedVisionModel) {
     try {
       textPairs = await extractAndTranslateText({
         apiKey,
@@ -283,6 +287,15 @@ export async function translateImageWithDoubao({
   if (!result.ok) {
     const errMsg = result.json?.error?.message || result.json?.message || result.rawText.slice(0, 400);
     const errCode = result.json?.error?.code || result.status;
+    const isRateLimit =
+      result.status === 429 ||
+      String(errCode).toLowerCase().includes('ratelimit') ||
+      String(errCode).toLowerCase().includes('toomanyrequests');
+    if (isRateLimit) {
+      throw new Error(
+        `触发接口频率限制 [429]，建议在「设置」中适当调低并发请求数后重试：${errMsg}`
+      );
+    }
     throw new Error(`豆包模型调用失败 [${errCode}]: ${errMsg}`);
   }
 
@@ -491,15 +504,92 @@ export async function listDoubaoModels({ apiKey, baseUrl }) {
         return aDoubao - bDoubao || b.created - a.created || a.id.localeCompare(b.id);
       });
 
+    // Zero-cost activation probe for image & vision models (GET /models returns public catalog, not activation status)
+    const imageProbeTargets = imageModels.slice(0, 12);
+    const visionProbeTargets = visionModels.slice(0, 20);
+    const [imageProbeResults, visionProbeResults] = await Promise.all([
+      Promise.all(
+        imageProbeTargets.map((m) =>
+          testDoubaoImageModel({ apiKey, baseUrl, imageModel: m.id }).then((r) => ({
+            id: m.id,
+            availability: r.availability,
+            availabilityMessage: r.message,
+          }))
+        )
+      ),
+      Promise.all(
+        visionProbeTargets.map((m) =>
+          probeDoubaoVisionModel({ apiKey, baseUrl, visionModel: m.id }).then((r) => ({
+            id: m.id,
+            availability: r.availability,
+            availabilityMessage: r.message,
+          }))
+        )
+      ),
+    ]);
+
+    const probeMap = new Map(
+      [...imageProbeResults, ...visionProbeResults].map((r) => [r.id, r])
+    );
+    for (const m of normalized) {
+      const probed = probeMap.get(m.id);
+      if (probed) {
+        m.availability = probed.availability;
+        m.availabilityMessage = probed.availabilityMessage;
+      }
+    }
+
+    // Exclude deprecated/inaccessible models (e.g. InvalidEndpointOrModel.NotFound)
+    const usableImageModels = imageModels.filter((m) => m.availability !== 'unavailable');
+    const usableVisionModels = visionModels.filter((m) => m.availability !== 'unavailable');
+
+    const extractDateScore = (id) => {
+      const m = String(id || '').match(/(\d{6,8})$/);
+      if (!m) return 0;
+      const digits = m[1];
+      return Number(digits.length === 6 ? `20${digits}` : digits) || 0;
+    };
+
+    const availabilityRank = {
+      available: 0,
+      unknown: 1,
+      not_open: 2,
+    };
+    usableImageModels.sort((a, b) => {
+      const ra = availabilityRank[a.availability || 'unknown'] ?? 1;
+      const rb = availabilityRank[b.availability || 'unknown'] ?? 1;
+      return (
+        ra - rb ||
+        b.created - a.created ||
+        extractDateScore(b.id) - extractDateScore(a.id) ||
+        a.id.localeCompare(b.id)
+      );
+    });
+    usableVisionModels.sort((a, b) => {
+      const ra = availabilityRank[a.availability || 'unknown'] ?? 1;
+      const rb = availabilityRank[b.availability || 'unknown'] ?? 1;
+      const aDoubao = a.id.toLowerCase().startsWith('doubao') ? 0 : 1;
+      const bDoubao = b.id.toLowerCase().startsWith('doubao') ? 0 : 1;
+      return (
+        ra - rb ||
+        aDoubao - bDoubao ||
+        b.created - a.created ||
+        extractDateScore(b.id) - extractDateScore(a.id) ||
+        a.id.localeCompare(b.id)
+      );
+    });
+
+    const relevantModels = [...usableImageModels, ...usableVisionModels];
+
     return {
       ok: true,
       message:
-        normalized.length > 0
-          ? `连接成功！共获取 ${normalized.length} 个账号模型（图像模型 ${imageModels.length} 个，视觉模型 ${visionModels.length} 个）`
-          : '连接成功！认证通过，但接口未返回模型列表（可在下方直接填写模型 ID 或接入点 ep-xxx）',
-      imageModels,
-      visionModels,
-      allModels: normalized,
+        relevantModels.length > 0
+          ? `连接成功！检测到图像模型 ${usableImageModels.length} 个，多模态语言模型 ${usableVisionModels.length} 个`
+          : '连接成功！认证通过，但未检测到可用的图像或多模态语言模型（请前往方舟开通管理开启对应模型）',
+      imageModels: usableImageModels,
+      visionModels: usableVisionModels,
+      allModels: relevantModels,
     };
   } catch (err) {
     return {
@@ -509,6 +599,223 @@ export async function listDoubaoModels({ apiKey, baseUrl }) {
       visionModels: [],
       allModels: [],
     };
+  }
+}
+
+/**
+ * Zero-cost activation probe for a Volcengine Ark image generation model.
+ * Sends an intentionally invalid tiny size ("1x1") so Ark checks account activation (ModelNotOpen)
+ * before parameter validation, without ever generating or billing an image.
+ */
+export async function testDoubaoImageModel({ apiKey, baseUrl, imageModel }) {
+  if (!apiKey) {
+    return {
+      ok: false,
+      availability: 'unknown',
+      message: '请先输入火山方舟 API Key',
+    };
+  }
+  const targetModel = String(imageModel || '').trim();
+  if (!targetModel) {
+    return {
+      ok: false,
+      availability: 'unknown',
+      message: '请选择或输入图像模型 ID',
+    };
+  }
+
+  const endpoint = `${normalizeBaseUrl(baseUrl)}/images/generations`;
+
+  try {
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        model: targetModel,
+        prompt: 'probe',
+        size: '1x1',
+        watermark: false,
+      }),
+      signal: AbortSignal.timeout(10000),
+    });
+
+    if (response.ok) {
+      return {
+        ok: true,
+        availability: 'available',
+        message: `模型已开通且可用（${targetModel}）`,
+      };
+    }
+
+    const errText = await response.text().catch(() => '');
+    let errCode = String(response.status);
+    let errMsg = errText.slice(0, 220);
+    try {
+      const parsed = JSON.parse(errText);
+      errCode = String(parsed?.error?.code || errCode);
+      errMsg = parsed?.error?.message || errMsg;
+    } catch {
+      // ignore
+    }
+
+    const codeLower = errCode.toLowerCase();
+    const msgLower = errMsg.toLowerCase();
+
+    if (
+      codeLower.includes('modelnotopen') ||
+      msgLower.includes('has not activated') ||
+      msgLower.includes('not activated the model')
+    ) {
+      return {
+        ok: false,
+        availability: 'not_open',
+        message: `当前账号尚未开通该模型（${targetModel}），请前往方舟开通管理开启`,
+      };
+    }
+
+    if (
+      response.status === 401 ||
+      response.status === 403 ||
+      codeLower.includes('accessdenied') ||
+      codeLower.includes('accountoverdue') ||
+      codeLower.includes('invalidendpointormodel.notfound') ||
+      codeLower.includes('modelnotfound') ||
+      codeLower.includes('notfound')
+    ) {
+      return {
+        ok: false,
+        availability: 'unavailable',
+        message: `该模型不可用或无权限 [${errCode}]：${errMsg}`,
+      };
+    }
+
+    // 400 InvalidParameter / MissingParameter means auth + activation passed, rejected on probe size "1x1" (0 cost)
+    if (
+      response.status === 400 ||
+      codeLower.includes('invalidparameter') ||
+      codeLower.includes('missingparameter')
+    ) {
+      return {
+        ok: true,
+        availability: 'available',
+        message: `模型已开通且可用（${targetModel}）`,
+      };
+    }
+
+    if (response.status === 429) {
+      return {
+        ok: true,
+        availability: 'available',
+        message: `模型已开通（当前触发限流，请稍后重试）`,
+      };
+    }
+
+    return {
+      ok: false,
+      availability: 'unknown',
+      message: `状态待确认 [${errCode}]：${errMsg}`,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      availability: 'unknown',
+      message: `检测超时或网络异常：${err.message}`,
+    };
+  }
+}
+
+/**
+ * Zero-cost availability probe for a Volcengine Ark multimodal chat model.
+ * Uses an out-of-range positive max_tokens (99999999) so Ark checks model existence & activation
+ * before rejecting on model-specific parameter validation, with zero token billing.
+ */
+async function probeDoubaoVisionModel({ apiKey, baseUrl, visionModel }) {
+  const targetModel = String(visionModel || '').trim();
+  if (!apiKey || !targetModel) {
+    return { ok: false, availability: 'unknown', message: '' };
+  }
+
+  const endpoint = `${normalizeBaseUrl(baseUrl)}/chat/completions`;
+  try {
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        model: targetModel,
+        max_tokens: 99999999,
+        messages: [{ role: 'user', content: 'p' }],
+      }),
+      signal: AbortSignal.timeout(10000),
+    });
+
+    if (response.ok) {
+      return { ok: true, availability: 'available', message: `模型已开通且可用（${targetModel}）` };
+    }
+
+    const errText = await response.text().catch(() => '');
+    let errCode = String(response.status);
+    let errMsg = errText.slice(0, 220);
+    try {
+      const parsed = JSON.parse(errText);
+      errCode = String(parsed?.error?.code || errCode);
+      errMsg = parsed?.error?.message || errMsg;
+    } catch {
+      // ignore
+    }
+
+    const codeLower = errCode.toLowerCase();
+    const msgLower = errMsg.toLowerCase();
+
+    if (
+      codeLower.includes('modelnotopen') ||
+      msgLower.includes('has not activated') ||
+      msgLower.includes('not activated the model')
+    ) {
+      return {
+        ok: false,
+        availability: 'not_open',
+        message: `账号尚未开通此模型（${targetModel}），请前往方舟开通管理开启`,
+      };
+    }
+
+    if (
+      response.status === 401 ||
+      response.status === 403 ||
+      codeLower.includes('accessdenied') ||
+      codeLower.includes('accountoverdue') ||
+      codeLower.includes('invalidendpointormodel.notfound') ||
+      codeLower.includes('modelnotfound') ||
+      codeLower.includes('notfound')
+    ) {
+      return {
+        ok: false,
+        availability: 'unavailable',
+        message: `该模型不可用或无权限 [${errCode}]：${errMsg}`,
+      };
+    }
+
+    if (
+      response.status === 400 ||
+      codeLower.includes('invalidparameter') ||
+      codeLower.includes('missingparameter') ||
+      response.status === 429
+    ) {
+      return {
+        ok: true,
+        availability: 'available',
+        message: `模型已开通且可用（${targetModel}）`,
+      };
+    }
+
+    return { ok: false, availability: 'unknown', message: `状态待确认 [${errCode}]：${errMsg}` };
+  } catch (err) {
+    return { ok: false, availability: 'unknown', message: `检测超时：${err.message}` };
   }
 }
 

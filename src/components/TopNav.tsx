@@ -51,16 +51,20 @@ export const TopNav: React.FC<TopNavProps> = ({
     : settings.imageModel;
   const hasKey = Boolean(settings.apiKey.trim() || serverConfig?.hasServerApiKey);
   const liveImageModels = remoteModels?.ok ? remoteModels.imageModels : [];
+  const activeLiveModel = liveImageModels.find((m) => m.id === effectiveModel);
+  const activeAvailability = activeLiveModel?.availability;
+  const isActiveBlocked =
+    activeAvailability === 'not_open' || activeAvailability === 'unavailable';
 
   return (
-    <header className="h-[52px] bg-white border-b border-[#E5E5E0] px-4 flex items-center justify-between shrink-0 z-30 select-none">
+    <header className="sticky top-0 md:static h-[52px] bg-white border-b border-[#E5E5E0] px-3 md:px-4 flex items-center justify-between gap-2 shrink-0 z-30 select-none">
       {/* Minimal Brand Identity */}
-      <div className="flex items-center gap-3">
-        <div className="flex items-center gap-2">
+      <div className="flex items-center gap-2 md:gap-3 min-w-0">
+        <div className="flex items-center gap-2 shrink-0">
           <div className="w-7 h-7 rounded-lg bg-[#18181B] text-white flex items-center justify-center">
             <Languages className="w-4 h-4" />
           </div>
-          <span className="text-[15px] font-semibold tracking-tight text-[#18181B]">
+          <span className="text-[14px] md:text-[15px] font-semibold tracking-tight text-[#18181B] whitespace-nowrap">
             Image Translate
           </span>
           <span className="hidden sm:inline-block text-[11px] font-mono px-1.5 py-0.5 rounded bg-[#F4F4F2] text-[#6B6B66] border border-[#E5E5E0]">
@@ -72,16 +76,17 @@ export const TopNav: React.FC<TopNavProps> = ({
           <button
             type="button"
             onClick={onNewTask}
-            className="ml-1 px-2.5 py-1 rounded-md text-[12px] text-[#52524E] hover:text-[#18181B] hover:bg-[#F4F4F2] flex items-center gap-1 transition-colors cursor-pointer"
+            title="新建任务"
+            className="ml-0.5 md:ml-1 px-2 md:px-2.5 py-1 rounded-md text-[12px] text-[#52524E] hover:text-[#18181B] hover:bg-[#F4F4F2] flex items-center gap-1 transition-colors cursor-pointer shrink-0"
           >
             <RotateCcw className="w-3.5 h-3.5" />
-            新建
+            <span className="hidden sm:inline">新建</span>
           </button>
         )}
       </div>
 
       {/* Right Utility Controls */}
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-1.5 md:gap-2 shrink-0">
         {/* Active Model Quick Picker */}
         <div className="relative" ref={dropdownRef}>
           <button
@@ -102,10 +107,27 @@ export const TopNav: React.FC<TopNavProps> = ({
           >
             <span
               className={`w-2 h-2 rounded-full shrink-0 ${
-                hasKey ? 'bg-[#0F766E]' : 'bg-amber-500'
+                !hasKey || !effectiveModel
+                  ? 'bg-amber-500'
+                  : isActiveBlocked
+                    ? 'bg-rose-500'
+                    : 'bg-[#0F766E]'
               }`}
             />
-            <span className="font-mono max-w-[230px] truncate">{effectiveModel}</span>
+            <span className="font-mono max-w-[100px] sm:max-w-[180px] md:max-w-[230px] truncate">
+              {effectiveModel ||
+                (!hasKey
+                  ? '请先配置 API Key'
+                  : liveImageModels.length > 0 &&
+                      !liveImageModels.some((m) => m.availability === 'available')
+                    ? '暂无已开通模型'
+                    : '未选择模型')}
+            </span>
+            {isActiveBlocked && (
+              <span className="text-[10px] px-1.5 py-0.2 rounded bg-rose-50 text-rose-700 border border-rose-200/80 font-semibold shrink-0">
+                {activeAvailability === 'not_open' ? '未开通' : '不可用'}
+              </span>
+            )}
             {liveImageModels.length > 0 && (
               <>
                 <span className="text-[10.5px] px-1.5 py-0.2 rounded bg-teal-50 text-[#0F766E] font-semibold shrink-0">
@@ -117,10 +139,10 @@ export const TopNav: React.FC<TopNavProps> = ({
           </button>
 
           {dropdownOpen && liveImageModels.length > 0 && (
-            <div className="absolute right-0 mt-1.5 w-80 bg-white rounded-xl shadow-lg border border-[#E5E5E0] py-1.5 z-50">
+            <div className="absolute right-0 mt-1.5 w-[calc(100vw-1.5rem)] max-w-80 bg-white rounded-xl shadow-lg border border-[#E5E5E0] py-1.5 z-50">
               <div className="px-3 py-1.5 border-b border-[#EFEFEC] flex items-center justify-between">
                 <span className="text-[11.5px] font-semibold text-[#52524E]">
-                  可用图像模型 ({liveImageModels.length})
+                  图像模型 ({liveImageModels.length})
                 </span>
                 <button
                   type="button"
@@ -136,6 +158,8 @@ export const TopNav: React.FC<TopNavProps> = ({
               <div className="max-h-64 overflow-y-auto py-1">
                 {liveImageModels.map((m) => {
                   const active = !settings.useCustomModel && settings.imageModel === m.id;
+                  const blocked =
+                    m.availability === 'not_open' || m.availability === 'unavailable';
                   return (
                     <button
                       key={m.id}
@@ -146,8 +170,12 @@ export const TopNav: React.FC<TopNavProps> = ({
                       }}
                       className={`w-full px-3 py-2 text-left flex items-center justify-between gap-2 text-[12px] transition-colors cursor-pointer ${
                         active
-                          ? 'bg-teal-50/80 text-[#0F766E] font-semibold'
-                          : 'text-[#27272A] hover:bg-[#F7F7F5]'
+                          ? blocked
+                            ? 'bg-rose-50/70 text-rose-700 font-semibold'
+                            : 'bg-teal-50/80 text-[#0F766E] font-semibold'
+                          : blocked
+                            ? 'text-[#71717A] hover:bg-[#F7F7F5]'
+                            : 'text-[#27272A] hover:bg-[#F7F7F5]'
                       }`}
                     >
                       <div className="min-w-0 flex flex-col">
@@ -158,7 +186,30 @@ export const TopNav: React.FC<TopNavProps> = ({
                           </span>
                         )}
                       </div>
-                      {active && <Check className="w-3.5 h-3.5 text-[#0F766E] shrink-0" />}
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {m.availability === 'available' && (
+                          <span className="text-[10px] px-1.5 py-0.2 rounded bg-teal-50 text-[#0F766E] border border-teal-200/80 font-medium">
+                            已开通
+                          </span>
+                        )}
+                        {m.availability === 'not_open' && (
+                          <span className="text-[10px] px-1.5 py-0.2 rounded bg-rose-50 text-rose-700 border border-rose-200/80 font-medium">
+                            未开通
+                          </span>
+                        )}
+                        {m.availability === 'unavailable' && (
+                          <span className="text-[10px] px-1.5 py-0.2 rounded bg-amber-50 text-amber-800 border border-amber-200/80 font-medium">
+                            不可用
+                          </span>
+                        )}
+                        {active && (
+                          <Check
+                            className={`w-3.5 h-3.5 shrink-0 ${
+                              blocked ? 'text-rose-600' : 'text-[#0F766E]'
+                            }`}
+                          />
+                        )}
+                      </div>
                     </button>
                   );
                 })}
@@ -171,10 +222,11 @@ export const TopNav: React.FC<TopNavProps> = ({
         <button
           type="button"
           onClick={onOpenHistory}
-          className="h-8 px-2.5 rounded-lg border border-[#E5E5E0] bg-white hover:bg-[#F4F4F2] text-[12.5px] font-medium text-[#3F3F46] flex items-center gap-1.5 transition-colors cursor-pointer"
+          title="任务历史"
+          className="h-8 px-2 md:px-2.5 rounded-lg border border-[#E5E5E0] bg-white hover:bg-[#F4F4F2] text-[12.5px] font-medium text-[#3F3F46] flex items-center gap-1.5 transition-colors cursor-pointer"
         >
           <History className="w-3.5 h-3.5 text-[#71717A]" />
-          <span>历史</span>
+          <span className="hidden sm:inline">历史</span>
           {historyCount > 0 && (
             <span className="text-[11px] px-1.5 rounded-full bg-[#F4F4F2] text-[#52524E] font-mono">
               {historyCount}
@@ -186,14 +238,15 @@ export const TopNav: React.FC<TopNavProps> = ({
         <button
           type="button"
           onClick={onOpenSettings}
-          className={`h-8 px-3 rounded-lg text-[12.5px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
+          title={hasKey ? 'API 与模型设置' : '绑定 Key'}
+          className={`h-8 px-2.5 md:px-3 rounded-lg text-[12.5px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
             hasKey
               ? 'border border-[#E5E5E0] bg-white hover:bg-[#F4F4F2] text-[#18181B]'
               : 'bg-[#18181B] hover:bg-[#27272A] text-white'
           }`}
         >
           <SlidersHorizontal className="w-3.5 h-3.5" />
-          <span>{hasKey ? '设置' : '绑定 Key'}</span>
+          <span className="hidden sm:inline">{hasKey ? '设置' : '绑定 Key'}</span>
         </button>
       </div>
     </header>
