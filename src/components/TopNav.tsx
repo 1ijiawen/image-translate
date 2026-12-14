@@ -8,6 +8,7 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import type { ModelSettings, RemoteModelsResponse, ServerConfig } from '../types';
+import { getProviderMeta, hasServerKeyForProvider } from '../utils/providers';
 
 interface TopNavProps {
   settings: ModelSettings;
@@ -47,9 +48,12 @@ export const TopNav: React.FC<TopNavProps> = ({
   }, [dropdownOpen]);
 
   const effectiveModel = settings.useCustomModel
-    ? settings.customImageModel || settings.imageModel
+    ? settings.customImageModel.trim() || settings.imageModel
     : settings.imageModel;
-  const hasKey = Boolean(settings.apiKey.trim() || serverConfig?.hasServerApiKey);
+  const hasKey = Boolean(
+    settings.apiKey.trim() || hasServerKeyForProvider(settings.provider, serverConfig)
+  );
+  const providerMeta = getProviderMeta(settings.provider, serverConfig);
   const liveImageModels = remoteModels?.ok ? remoteModels.imageModels : [];
   const activeLiveModel = liveImageModels.find((m) => m.id === effectiveModel);
   const activeAvailability = activeLiveModel?.availability;
@@ -123,6 +127,11 @@ export const TopNav: React.FC<TopNavProps> = ({
                     ? '暂无已开通模型'
                     : '未选择模型')}
             </span>
+            {hasKey && effectiveModel && settings.provider !== 'doubao' && (
+              <span className="hidden md:inline-block text-[10px] px-1.5 py-0.2 rounded bg-[#EFEFEC] text-[#52524E] font-medium shrink-0">
+                {providerMeta.shortName || providerMeta.name}
+              </span>
+            )}
             {isActiveBlocked && (
               <span className="text-[10px] px-1.5 py-0.2 rounded bg-rose-50 text-rose-700 border border-rose-200/80 font-semibold shrink-0">
                 {activeAvailability === 'not_open' ? '未开通' : '不可用'}
@@ -133,15 +142,25 @@ export const TopNav: React.FC<TopNavProps> = ({
                 <span className="text-[10.5px] px-1.5 py-0.2 rounded bg-teal-50 text-[#0F766E] font-semibold shrink-0">
                   {liveImageModels.length}
                 </span>
-                <ChevronDown className="w-3.5 h-3.5 text-[#71717A] shrink-0" />
+                <ChevronDown
+                  className={`w-3.5 h-3.5 text-[#71717A] shrink-0 transition-transform duration-150 ${
+                    dropdownOpen ? 'rotate-180' : ''
+                  }`}
+                />
               </>
             )}
           </button>
 
           {dropdownOpen && liveImageModels.length > 0 && (
-            <div className="absolute right-0 mt-1.5 w-[calc(100vw-1.5rem)] max-w-80 bg-white rounded-xl shadow-lg border border-[#E5E5E0] py-1.5 z-50">
-              <div className="px-3 py-1.5 border-b border-[#EFEFEC] flex items-center justify-between">
-                <span className="text-[11.5px] font-semibold text-[#52524E]">
+            <div
+              className="absolute right-0 mt-1.5 w-[calc(100vw-1.5rem)] max-w-[336px] bg-white rounded-xl border border-[#E5E5E0] overflow-hidden z-50"
+              style={{
+                boxShadow:
+                  '0 10px 28px -8px rgba(24,24,27,0.14), 0 2px 6px -2px rgba(24,24,27,0.06)',
+              }}
+            >
+              <div className="px-3.5 py-2 border-b border-[#EFEFEC] bg-[#FAFAF8] flex items-center justify-between">
+                <span className="text-[11.5px] font-semibold text-[#52524E] tabular-nums">
                   图像模型 ({liveImageModels.length})
                 </span>
                 <button
@@ -150,12 +169,12 @@ export const TopNav: React.FC<TopNavProps> = ({
                     setDropdownOpen(false);
                     onOpenSettings();
                   }}
-                  className="text-[11px] text-[#0F766E] hover:underline font-medium cursor-pointer"
+                  className="text-[11.5px] text-[#0F766E] hover:underline font-medium cursor-pointer"
                 >
                   全部 / 配置
                 </button>
               </div>
-              <div className="max-h-64 overflow-y-auto py-1">
+              <div className="max-h-72 overflow-y-auto p-1.5 space-y-0.5">
                 {liveImageModels.map((m) => {
                   const active = !settings.useCustomModel && settings.imageModel === m.id;
                   const blocked =
@@ -168,46 +187,70 @@ export const TopNav: React.FC<TopNavProps> = ({
                         onSelectQuickModel(m.id);
                         setDropdownOpen(false);
                       }}
-                      className={`w-full px-3 py-2 text-left flex items-center justify-between gap-2 text-[12px] transition-colors cursor-pointer ${
+                      className={`w-full px-2.5 py-2 rounded-lg text-left flex items-center justify-between gap-2.5 text-[12px] transition-colors cursor-pointer ${
                         active
                           ? blocked
-                            ? 'bg-rose-50/70 text-rose-700 font-semibold'
-                            : 'bg-teal-50/80 text-[#0F766E] font-semibold'
+                            ? 'bg-rose-50/75 text-rose-700'
+                            : 'bg-teal-50/75 text-[#0F766E]'
                           : blocked
                             ? 'text-[#71717A] hover:bg-[#F7F7F5]'
-                            : 'text-[#27272A] hover:bg-[#F7F7F5]'
+                            : 'text-[#18181B] hover:bg-[#F7F7F5]'
                       }`}
                     >
-                      <div className="min-w-0 flex flex-col">
-                        <span className="font-mono truncate">{m.id}</span>
-                        {m.supportedResolutions && m.supportedResolutions.length > 0 && (
-                          <span className="text-[10px] font-mono text-[#71717A] font-normal">
-                            支持：{m.supportedResolutions.join(' / ')}
-                          </span>
-                        )}
+                      <div className="flex items-start gap-2 min-w-0 flex-1">
+                        <span className="w-4 h-4 mt-0.5 flex items-center justify-center shrink-0">
+                          {active && (
+                            <Check
+                              className={`w-3.5 h-3.5 stroke-[2.5] ${
+                                blocked ? 'text-rose-600' : 'text-[#0F766E]'
+                              }`}
+                            />
+                          )}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div
+                            className={`font-mono truncate leading-snug ${
+                              active ? 'font-semibold' : 'font-medium'
+                            }`}
+                          >
+                            {m.id}
+                          </div>
+                          {m.supportedResolutions && m.supportedResolutions.length > 0 && (
+                            <div className="mt-1 flex items-center gap-1 flex-wrap">
+                              {m.supportedResolutions.map((tier) => (
+                                <span
+                                  key={tier}
+                                  className={`text-[10px] font-mono px-1.5 py-0.2 rounded font-normal ${
+                                    active
+                                      ? blocked
+                                        ? 'bg-rose-100/70 text-rose-700'
+                                        : 'bg-white/80 text-[#0F766E]'
+                                      : 'bg-[#F4F4F2] text-[#71717A]'
+                                  }`}
+                                >
+                                  {tier}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
                       </div>
-                      <div className="flex items-center gap-1.5 shrink-0">
+
+                      <div className="shrink-0">
                         {m.availability === 'available' && (
-                          <span className="text-[10px] px-1.5 py-0.2 rounded bg-teal-50 text-[#0F766E] border border-teal-200/80 font-medium">
-                            已开通
+                          <span className="inline-block text-[10.5px] px-2 py-0.5 rounded-md bg-teal-50 text-[#0F766E] font-medium">
+                            {providerMeta.supportsProbe ? '已开通' : '可用'}
                           </span>
                         )}
                         {m.availability === 'not_open' && (
-                          <span className="text-[10px] px-1.5 py-0.2 rounded bg-rose-50 text-rose-700 border border-rose-200/80 font-medium">
+                          <span className="inline-block text-[10.5px] px-2 py-0.5 rounded-md bg-rose-50 text-rose-600 font-medium">
                             未开通
                           </span>
                         )}
                         {m.availability === 'unavailable' && (
-                          <span className="text-[10px] px-1.5 py-0.2 rounded bg-amber-50 text-amber-800 border border-amber-200/80 font-medium">
+                          <span className="inline-block text-[10.5px] px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 font-medium">
                             不可用
                           </span>
-                        )}
-                        {active && (
-                          <Check
-                            className={`w-3.5 h-3.5 shrink-0 ${
-                              blocked ? 'text-rose-600' : 'text-[#0F766E]'
-                            }`}
-                          />
                         )}
                       </div>
                     </button>

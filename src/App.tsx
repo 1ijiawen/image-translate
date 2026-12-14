@@ -3,6 +3,8 @@ import { X } from 'lucide-react';
 import type {
   HistoryTask,
   ModelSettings,
+  ProbeModelsResponse,
+  ProviderId,
   RemoteModelsResponse,
   ResolutionTier,
   SamplePreset,
@@ -10,6 +12,17 @@ import type {
   TranslationResultItem,
   UploadedImage,
 } from './types';
+import {
+  PROVIDER_DEFAULTS,
+  PROVIDER_ORDER,
+  carryOverAvailability,
+  getProfileFromSettings,
+  hashCredentialFingerprint,
+  hasServerKeyForProvider,
+  inferSupportedResolutions,
+  mergeProbeResultsIntoModels,
+  normalizeProviderId,
+} from './utils/providers';
 import { MAX_SELECTED_LANGUAGES, findLanguageByCode } from './data/languages';
 import {
   getAllHistoryTasks,
@@ -25,6 +38,58 @@ import { ModelSettingsModal } from './components/ModelSettingsModal';
 import { HistoryDrawer } from './components/HistoryDrawer';
 
 const SETTINGS_STORAGE_KEY = 'image-translate-studio:settings:v1';
+const MODELS_CACHE_STORAGE_KEY = 'image-translate-studio:models-cache:v1';
+
+interface CachedProviderModelsEntry {
+  credHash: string;
+  updatedAt: number;
+  data: RemoteModelsResponse;
+}
+
+function loadCachedRemoteModels(
+  saved: ModelSettings
+): Partial<Record<ProviderId, RemoteModelsResponse>> {
+  try {
+    const raw = localStorage.getItem(MODELS_CACHE_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Partial<Record<ProviderId, CachedProviderModelsEntry>>;
+    const hydrated: Partial<Record<ProviderId, RemoteModelsResponse>> = {};
+    for (const pid of PROVIDER_ORDER) {
+      const entry = parsed?.[pid];
+      if (!entry?.data?.ok) continue;
+      const prof = getProfileFromSettings(saved, pid);
+      const expectedHash = hashCredentialFingerprint(pid, prof.apiKey, prof.baseUrl);
+      if (entry.credHash === expectedHash) {
+        hydrated[pid] = entry.data;
+      }
+    }
+    return hydrated;
+  } catch {
+    return {};
+  }
+}
+
+function saveCachedRemoteModels(
+  map: Partial<Record<ProviderId, RemoteModelsResponse>>,
+  currentSettings: ModelSettings
+) {
+  try {
+    const payload: Partial<Record<ProviderId, CachedProviderModelsEntry>> = {};
+    for (const pid of PROVIDER_ORDER) {
+      const data = map[pid];
+      if (!data?.ok) continue;
+      const prof = getProfileFromSettings(currentSettings, pid);
+      payload[pid] = {
+        credHash: hashCredentialFingerprint(pid, prof.apiKey, prof.baseUrl),
+        updatedAt: Date.now(),
+        data,
+      };
+    }
+    localStorage.setItem(MODELS_CACHE_STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    // ignore storage quota
+  }
+}
 
 const DEFAULT_SETTINGS: ModelSettings = {
   provider: 'doubao',
@@ -33,9 +98,7 @@ const DEFAULT_SETTINGS: ModelSettings = {
   imageModel: '',
   customImageModel: '',
   useCustomModel: false,
-  visionModel: '',
   watermark: false,
-  useVisionAssist: false,
   concurrency: 2,
 };
 
@@ -43,14 +106,21 @@ function loadSavedSettings(): ModelSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
     if (!raw) return DEFAULT_SETTINGS;
-    const merged: ModelSettings = { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+    const parsed = JSON.parse(raw);
+    const provider = normalizeProviderId(parsed?.provider);
+    const merged: ModelSettings = {
+      ...DEFAULT_SETTINGS,
+      ...parsed,
+      provider,
+      baseUrl: parsed?.baseUrl || PROVIDER_DEFAULTS[provider].defaultBaseUrl,
+    };
     if (!merged.apiKey || !merged.apiKey.trim()) {
       return {
         ...merged,
         apiKey: '',
         imageModel: '',
         customImageModel: '',
-        visionModel: '',
+        useCustomModel: false,
       };
     }
     return merged;
@@ -104,44 +174,36 @@ async function createThumbDataUri(sourceDataUri: string, maxSide = 220): Promise
   });
 }
 
-function inferSupportedResolutions(modelId: string): ResolutionTier[] {
-  const id = String(modelId || '').toLowerCase();
-  if (
-    id.includes('seedream-5-5') ||
-    id.includes('seedream-5.5') ||
-    id.includes('seedream-5-0-pro') ||
-    id.includes('seedream-5.0-pro') ||
-    id.includes('seedream-5-0-flash') ||
-    id.includes('seedream-5.0-flash')
-  ) {
-    return ['1K', '1.5K', '2K'];
-  }
-  if (
-    id.includes('seedream-5-0-lite') ||
-    id.includes('seedream-5.0-lite') ||
-    id.includes('seedream-5-0-260128') ||
-    id.includes('seedream-5-0')
-  ) {
-    return ['2K', '3K', '4K'];
-  }
-  if (id.includes('seedream-4-5') || id.includes('seedream-4.5')) {
-    return ['2K', '4K'];
-  }
-  if (id.includes('seedream-4-0') || id.includes('seedream-4.0')) {
-    return ['1K', '2K', '4K'];
-  }
-  if (id.includes('seedream-3-0') || id.includes('seedream-3.0')) {
-    return ['1K', '2K'];
-  }
-  return ['1K', '2K', '4K'];
-}
-
 export function App() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [serverConfig, setServerConfig] = useState<ServerConfig | null>(null);
   const [settings, setSettings] = useState<ModelSettings>(loadSavedSettings);
-  const [remoteModels, setRemoteModels] = useState<RemoteModelsResponse | null>(null);
+  const [remoteModelsByProvider, setRemoteModelsByProvider] = useState<
+    Partial<Record<ProviderId, RemoteModelsResponse>>
+  >(() => loadCachedRemoteModels(loadSavedSettings()));
+  const remoteModels = remoteModelsByProvider[settings.provider] || null;
+  const remoteModelsRef = useRef(remoteModelsByProvider);
+  remoteModelsRef.current = remoteModelsByProvider;
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+
+  const handleRemoteModelsLoaded = useCallback(
+    (providerId: ProviderId, res: RemoteModelsResponse | null) => {
+      setRemoteModelsByProvider((prev) => {
+        let next: Partial<Record<ProviderId, RemoteModelsResponse>>;
+        if (!res) {
+          next = { ...prev };
+          delete next[providerId];
+        } else {
+          next = { ...prev, [providerId]: res };
+        }
+        saveCachedRemoteModels(next, settingsRef.current);
+        return next;
+      });
+    },
+    []
+  );
 
   const [sourceImage, setSourceImage] = useState<UploadedImage | null>(null);
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
@@ -195,7 +257,6 @@ export function App() {
           ...prev,
           baseUrl: prev.baseUrl || cfg.defaults.baseUrl,
           imageModel: prev.imageModel || cfg.defaults.imageModel,
-          visionModel: prev.visionModel || cfg.defaults.visionModel,
         }));
       })
       .catch(() => {});
@@ -206,88 +267,153 @@ export function App() {
       .catch(() => {});
   }, []);
 
-  // Auto-fetch available models when API Key is bound, and auto-select latest available model
+  const activeHasServerKey = hasServerKeyForProvider(settings.provider, serverConfig);
+
+  // Fast auto-fetch available models when active provider has a Key, reusing persisted probed cache
   useEffect(() => {
-    const hasKey = Boolean(settings.apiKey.trim() || serverConfig?.hasServerApiKey);
+    const providerId = settings.provider;
+    const hasKey = Boolean(settings.apiKey.trim() || activeHasServerKey);
     if (!hasKey) {
-      setRemoteModels(null);
+      handleRemoteModelsLoaded(providerId, null);
       return;
     }
-    fetch('/api/models', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        provider: settings.provider,
-        apiKey: settings.apiKey,
-        baseUrl: settings.baseUrl,
-      }),
-    })
-      .then((r) => r.json())
-      .then((data: RemoteModelsResponse) => {
-        setRemoteModels(data);
-        if (!data?.ok) return;
 
-        setSettings((prev) => {
-          let nextImage = prev.imageModel;
-          let nextVision = prev.visionModel;
-          let changed = false;
+    let cancelled = false;
 
+    const applyAutoSelection = (data: RemoteModelsResponse) => {
+      if (!data?.ok || cancelled) return;
+      setSettings((prev) => {
+        if (prev.provider !== providerId) return prev;
+        let nextImage = prev.imageModel;
+        let changed = false;
+
+        if (!prev.useCustomModel) {
           if (data.imageModels.length > 0) {
-            const firstAvailableImage = data.imageModels.find(
-              (m) => m.availability === 'available'
-            );
-            const currentInAll = data.allModels.find((m) => m.id === prev.imageModel);
-            if (!prev.imageModel || !currentInAll) {
-              nextImage = firstAvailableImage ? firstAvailableImage.id : '';
+            const preferredImage =
+              data.imageModels.find((m) => m.availability === 'available') ||
+              (data.probed ? undefined : data.imageModels[0]);
+            const currentInAll = data.imageModels.find((m) => m.id === prev.imageModel);
+            const currentBlocked =
+              currentInAll?.availability === 'not_open' ||
+              currentInAll?.availability === 'unavailable';
+            if (!prev.imageModel || !currentInAll || (data.probed && currentBlocked && preferredImage)) {
+              nextImage = preferredImage ? preferredImage.id : '';
               if (nextImage !== prev.imageModel) changed = true;
             }
           } else if (prev.imageModel) {
             nextImage = '';
             changed = true;
           }
+        }
 
-          if (data.visionModels.length > 0) {
-            const firstAvailableVision = data.visionModels.find(
-              (m) => m.availability === 'available'
-            );
-            const visionExists = data.allModels.some((m) => m.id === prev.visionModel);
-            if (!prev.visionModel || !visionExists) {
-              nextVision = firstAvailableVision ? firstAvailableVision.id : '';
-              if (nextVision !== prev.visionModel) changed = true;
-            }
-          } else if (prev.visionModel) {
-            nextVision = '';
-            changed = true;
-          }
+        if (!changed) return prev;
+        const updated: ModelSettings = {
+          ...prev,
+          imageModel: nextImage,
+          profiles: {
+            ...(prev.profiles || {}),
+            [providerId]: {
+              apiKey: prev.apiKey,
+              baseUrl: prev.baseUrl,
+              imageModel: nextImage,
+              customImageModel: prev.customImageModel,
+              useCustomModel: prev.useCustomModel,
+            },
+          },
+        };
+        try {
+          localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(updated));
+        } catch {
+          // ignore
+        }
+        return updated;
+      });
+    };
 
-          if (!changed) return prev;
-          const updated = { ...prev, imageModel: nextImage, visionModel: nextVision };
-          try {
-            localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(updated));
-          } catch {
-            // ignore
+    const runBackgroundProbe = async (baseData: RemoteModelsResponse) => {
+      const probeRes = await fetch('/api/models/probe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          provider: providerId,
+          apiKey: settings.apiKey,
+          baseUrl: settings.baseUrl,
+          imageModelIds: baseData.imageModels.map((m) => m.id),
+        }),
+      });
+      const probeData: ProbeModelsResponse = await probeRes.json();
+      if (cancelled || !probeData?.ok) return;
+      const merged = mergeProbeResultsIntoModels(baseData, probeData.results || {});
+      handleRemoteModelsLoaded(providerId, merged);
+      applyAutoSelection(merged);
+    };
+
+    (async () => {
+      try {
+        const existing = remoteModelsRef.current[providerId];
+        if (existing?.ok) {
+          if (existing.probed) {
+            // Already fetched & probed for these credentials — preserve persisted statuses
+            return;
           }
-          return updated;
+          // Saved while probing was still in flight: resume probing directly
+          if (existing.imageModels.length > 0) {
+            await runBackgroundProbe(existing);
+          }
+          return;
+        }
+
+        const res = await fetch('/api/models', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            provider: providerId,
+            apiKey: settings.apiKey,
+            baseUrl: settings.baseUrl,
+            probe: false,
+          }),
         });
-      })
-      .catch(() => {});
-  }, [settings.apiKey, settings.baseUrl, settings.provider, serverConfig?.hasServerApiKey]);
+        const rawData: RemoteModelsResponse = await res.json();
+        if (cancelled) return;
+        const data = carryOverAvailability(rawData, existing);
+        handleRemoteModelsLoaded(providerId, data);
+        applyAutoSelection(data);
+
+        if (data.ok && !data.probed && data.imageModels.length > 0) {
+          await runBackgroundProbe(data);
+        }
+      } catch {
+        // ignore startup network error
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [settings.apiKey, settings.baseUrl, settings.provider, activeHasServerKey, handleRemoteModelsLoaded]);
 
   const handleSaveSettings = useCallback(
     (next: ModelSettings) => {
-      const hasKey = Boolean(next.apiKey.trim() || serverConfig?.hasServerApiKey);
+      const providerId = normalizeProviderId(next.provider);
+      const hasKey = Boolean(
+        next.apiKey.trim() || hasServerKeyForProvider(providerId, serverConfig)
+      );
       const sanitized: ModelSettings = hasKey
-        ? next
+        ? { ...next, provider: providerId }
         : {
             ...next,
+            provider: providerId,
             apiKey: '',
             imageModel: '',
             customImageModel: '',
-            visionModel: '',
+            useCustomModel: false,
           };
+      settingsRef.current = sanitized;
       setSettings(sanitized);
       if (!hasKey) {
-        setRemoteModels(null);
+        handleRemoteModelsLoaded(providerId, null);
+      } else {
+        saveCachedRemoteModels(remoteModelsRef.current, sanitized);
       }
       try {
         localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(sanitized));
@@ -296,7 +422,7 @@ export function App() {
       }
       showToast('模型配置已保存', 'success');
     },
-    [showToast, serverConfig?.hasServerApiKey]
+    [showToast, serverConfig, handleRemoteModelsLoaded]
   );
 
   const handleSelectFiles = useCallback(
@@ -400,8 +526,8 @@ export function App() {
       return presetMatch.supportedResolutions;
     }
 
-    return inferSupportedResolutions(effectiveImageModel);
-  }, [effectiveImageModel, remoteModels, serverConfig]);
+    return inferSupportedResolutions(settings.provider, effectiveImageModel);
+  }, [effectiveImageModel, remoteModels, serverConfig, settings.provider]);
 
   // Automatically keep selected resolution valid when switching models
   useEffect(() => {
@@ -428,14 +554,12 @@ export function App() {
             apiKey: settings.apiKey,
             baseUrl: settings.baseUrl,
             imageModel: effectiveImageModel,
-            visionModel: settings.visionModel,
             imageDataUri: item.sourceDataUri,
             targetLanguage: item.language,
             resolution: item.resolution,
-            watermark: settings.watermark,
+            watermark: false,
             keepWords,
             customPrompt,
-            useVisionAssist: settings.useVisionAssist,
           }),
         });
 
@@ -450,7 +574,6 @@ export function App() {
           outputUrl: data.outputUrl,
           remoteUrl: data.remoteUrl,
           prompt: data.prompt,
-          textPairs: data.textPairs || [],
           model: data.model || effectiveImageModel,
           durationMs: data.durationMs,
         };
@@ -461,8 +584,9 @@ export function App() {
         const isNotOpen =
           msg.includes('ModelNotOpen') || msg.includes('has not activated the model');
         if (isNotOpen) {
-          setRemoteModels((prev) => {
-            if (!prev || !prev.ok) return prev;
+          setRemoteModelsByProvider((prevMap) => {
+            const prev = prevMap[settings.provider];
+            if (!prev || !prev.ok) return prevMap;
             const markNotOpen = (list: typeof prev.imageModels) =>
               list.map((m) =>
                 m.id === effectiveImageModel
@@ -474,9 +598,12 @@ export function App() {
                   : m
               );
             return {
-              ...prev,
-              imageModels: markNotOpen(prev.imageModels),
-              allModels: markNotOpen(prev.allModels),
+              ...prevMap,
+              [settings.provider]: {
+                ...prev,
+                imageModels: markNotOpen(prev.imageModels),
+                allModels: markNotOpen(prev.allModels),
+              },
             };
           });
         }
@@ -529,7 +656,6 @@ export function App() {
           resolution: s.resolution,
           outputUrl: s.outputUrl!,
           prompt: s.prompt,
-          textPairs: s.textPairs,
           model: s.model,
           durationMs: s.durationMs,
         })),
@@ -555,7 +681,9 @@ export function App() {
       return;
     }
 
-    const hasApiKey = Boolean(settings.apiKey.trim() || serverConfig?.hasServerApiKey);
+    const hasApiKey = Boolean(
+      settings.apiKey.trim() || hasServerKeyForProvider(settings.provider, serverConfig)
+    );
     if (!hasApiKey) {
       showToast('请先绑定 API Key 并拉取模型', 'error');
       setShowSettings(true);
@@ -581,28 +709,6 @@ export function App() {
       );
       setShowSettings(true);
       return;
-    }
-
-    if (settings.useVisionAssist) {
-      if (!settings.visionModel?.trim()) {
-        showToast('已开启双阶段视觉校对，请先选择已开通的多模态语言模型', 'error');
-        setShowSettings(true);
-        return;
-      }
-      const visionModelMeta = remoteModels?.ok
-        ? remoteModels.visionModels.find((m) => m.id === settings.visionModel)
-        : undefined;
-      if (
-        visionModelMeta?.availability === 'not_open' ||
-        visionModelMeta?.availability === 'unavailable'
-      ) {
-        showToast(
-          `当前双阶段辅助识图模型「${settings.visionModel}」尚未开通或不可用，请先切换已开通的模型或关闭双阶段校对`,
-          'error'
-        );
-        setShowSettings(true);
-        return;
-      }
     }
 
     const languages = selectedLangCodes
@@ -684,7 +790,9 @@ export function App() {
   };
 
   const handleRetryItem = async (item: TranslationResultItem) => {
-    const hasApiKey = Boolean(settings.apiKey.trim() || serverConfig?.hasServerApiKey);
+    const hasApiKey = Boolean(
+      settings.apiKey.trim() || hasServerKeyForProvider(settings.provider, serverConfig)
+    );
     if (!hasApiKey) {
       setShowSettings(true);
       return;
@@ -808,14 +916,6 @@ export function App() {
           onKeepWordsChange={setKeepWords}
           customPrompt={customPrompt}
           onCustomPromptChange={setCustomPrompt}
-          watermark={settings.watermark}
-          onWatermarkChange={(w) =>
-            handleSaveSettings({ ...settings, watermark: w })
-          }
-          useVisionAssist={settings.useVisionAssist}
-          onUseVisionAssistChange={(v) =>
-            handleSaveSettings({ ...settings, useVisionAssist: v })
-          }
           isGenerating={isGenerating}
           progressText={progressText}
           onGenerate={handleGenerate}
@@ -853,8 +953,8 @@ export function App() {
         open={showSettings}
         settings={settings}
         serverConfig={serverConfig}
-        remoteModels={remoteModels}
-        onRemoteModelsLoaded={setRemoteModels}
+        remoteModelsByProvider={remoteModelsByProvider}
+        onRemoteModelsLoaded={handleRemoteModelsLoaded}
         onSave={handleSaveSettings}
         onClose={() => setShowSettings(false)}
       />

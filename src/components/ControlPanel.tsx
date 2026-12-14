@@ -34,10 +34,6 @@ interface ControlPanelProps {
   onKeepWordsChange: (val: string) => void;
   customPrompt: string;
   onCustomPromptChange: (val: string) => void;
-  watermark: boolean;
-  onWatermarkChange: (val: boolean) => void;
-  useVisionAssist: boolean;
-  onUseVisionAssistChange: (val: boolean) => void;
   isGenerating: boolean;
   progressText: string;
   onGenerate: () => void;
@@ -63,10 +59,6 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
   onKeepWordsChange,
   customPrompt,
   onCustomPromptChange,
-  watermark,
-  onWatermarkChange,
-  useVisionAssist,
-  onUseVisionAssistChange,
   isGenerating,
   progressText,
   onGenerate,
@@ -152,7 +144,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                 className="w-full py-3.5 px-3 flex items-center justify-center gap-2 text-[13px] font-medium text-[#3F3F46] hover:text-[#18181B] cursor-pointer"
               >
                 <Upload className="w-4 h-4 text-[#71717A]" />
-                <span>选择 / 拖拽 / Ctrl+V 粘贴图片</span>
+                <span>选择 / 拖拽图片</span>
               </button>
             ) : (
               <div className="p-2.5 flex items-center gap-3">
@@ -358,7 +350,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
             onClick={() => setShowAdvanced((v) => !v)}
             className="w-full py-1 flex items-center justify-between text-[12.5px] font-semibold text-[#52524E] hover:text-[#18181B] cursor-pointer"
           >
-            <span>翻译微调与校对选项</span>
+            <span>翻译微调选项</span>
             <ChevronDown
               className={`w-4 h-4 text-[#71717A] transition-transform ${
                 showAdvanced ? 'rotate-180' : ''
@@ -376,7 +368,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                   type="text"
                   value={keepWords}
                   onChange={(e) => onKeepWordsChange(e.target.value)}
-                  placeholder="例：Livgo，Pro，Type-C"
+                  placeholder="如：Pro、USB-C、5G，多个词用逗号隔开"
                   className="w-full px-2.5 py-1.5 text-[12.5px] bg-white border border-[#E5E5E0] rounded-lg focus:outline-none focus:border-[#0F766E]"
                 />
               </div>
@@ -389,39 +381,10 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                   rows={2}
                   value={customPrompt}
                   onChange={(e) => onCustomPromptChange(e.target.value)}
-                  placeholder="例：电商卖点口吻，译文简洁贴合原框大小"
+                  placeholder="如：偏本地电商简洁口吻，译文简短有力，避免超出原文本框"
                   className="w-full px-2.5 py-1.5 text-[12.5px] bg-white border border-[#E5E5E0] rounded-lg focus:outline-none focus:border-[#0F766E] resize-none"
                 />
               </div>
-
-              <label className="flex items-start justify-between gap-2 cursor-pointer pt-1">
-                <div>
-                  <div className="text-[12px] font-semibold text-[#27272A]">
-                    双阶段视觉校对
-                  </div>
-                  <div className="text-[11px] text-[#71717A]">
-                    先调用多模态语言模型提取并翻译文案，再调用图像模型重绘
-                  </div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={useVisionAssist}
-                  onChange={(e) => onUseVisionAssistChange(e.target.checked)}
-                  className="mt-0.5 w-4 h-4 accent-[#0F766E] rounded cursor-pointer"
-                />
-              </label>
-
-              <label className="flex items-center justify-between gap-2 cursor-pointer pt-2 border-t border-[#EFEFEC]">
-                <span className="text-[12px] font-semibold text-[#27272A]">
-                  去除 AI 水印
-                </span>
-                <input
-                  type="checkbox"
-                  checked={!watermark}
-                  onChange={(e) => onWatermarkChange(!e.target.checked)}
-                  className="w-4 h-4 accent-[#0F766E] rounded cursor-pointer"
-                />
-              </label>
             </div>
           )}
         </section>

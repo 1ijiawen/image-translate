@@ -5,13 +5,16 @@ import path from 'node:path';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { getGeminiReleaseDateMap } from './providers/base.js';
 import {
+  normalizeProviderId,
   getProviderCatalog,
+  getProviderDefaultBaseUrl,
   runImageTranslation,
   testProviderConnection,
   listProviderModels,
+  probeProviderModels,
   testProviderImageModel,
-  testProviderVisionModel,
 } from './providers/index.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -24,6 +27,34 @@ const app = express();
 app.use(cors());
 app.use(express.json({ limit: '50mb' }));
 
+function getServerEnvKey(providerId) {
+  const id = normalizeProviderId(providerId);
+  if (id === 'openai') return (process.env.OPENAI_API_KEY || '').trim();
+  if (id === 'gemini') return (process.env.GEMINI_API_KEY || '').trim();
+  return (process.env.ARK_API_KEY || '').trim();
+}
+
+function getServerEnvBaseUrl(providerId) {
+  const id = normalizeProviderId(providerId);
+  if (id === 'openai') return (process.env.OPENAI_BASE_URL || '').trim();
+  if (id === 'gemini') return (process.env.GEMINI_BASE_URL || '').trim();
+  return (process.env.ARK_BASE_URL || '').trim();
+}
+
+function resolveCredentials(provider, apiKey, baseUrl) {
+  const normalizedProvider = normalizeProviderId(provider);
+  const effectiveKey = (apiKey && String(apiKey).trim()) || getServerEnvKey(normalizedProvider);
+  const effectiveBaseUrl =
+    (baseUrl && String(baseUrl).trim()) ||
+    getServerEnvBaseUrl(normalizedProvider) ||
+    getProviderDefaultBaseUrl(normalizedProvider);
+  return {
+    provider: normalizedProvider,
+    apiKey: effectiveKey,
+    baseUrl: effectiveBaseUrl,
+  };
+}
+
 /**
  * Fetch remote image in memory and convert directly to Data URI (zero disk writes).
  */
@@ -34,7 +65,7 @@ async function resolveOutputDataUri({ remoteUrl, b64Json }) {
   if (remoteUrl) {
     const res = await fetch(remoteUrl, { signal: AbortSignal.timeout(45000) });
     if (!res.ok) {
-      throw new Error(`拉取豆包生成图片失败 (${res.status})`);
+      throw new Error(`拉取生成图片失败 (${res.status})`);
     }
     const contentType = (res.headers.get('content-type') || 'image/png').split(';')[0].trim();
     const mime = contentType.startsWith('image/') ? contentType : 'image/png';
@@ -50,33 +81,34 @@ app.get('/api/health', (_req, res) => {
   res.json({ ok: true, stateless: true });
 });
 
-// Server default config (never expose raw server API key)
+// Server default config (never expose raw server API keys)
 app.get('/api/config', (_req, res) => {
+  const serverKeys = {
+    doubao: Boolean(getServerEnvKey('doubao')),
+    openai: Boolean(getServerEnvKey('openai')),
+    gemini: Boolean(getServerEnvKey('gemini')),
+  };
+
   res.json({
-    hasServerApiKey: Boolean(process.env.ARK_API_KEY && process.env.ARK_API_KEY.trim()),
+    hasServerApiKey: serverKeys.doubao,
+    serverKeys,
     defaultProvider: 'doubao',
     defaults: {
-      baseUrl: process.env.ARK_BASE_URL || 'https://ark.cn-beijing.volces.com/api/v3',
-      imageModel: process.env.ARK_IMAGE_MODEL || '',
-      visionModel: process.env.ARK_VISION_MODEL || '',
+      baseUrl: getServerEnvBaseUrl('doubao') || getProviderDefaultBaseUrl('doubao'),
+      imageModel: (process.env.ARK_IMAGE_MODEL || '').trim(),
     },
     providers: getProviderCatalog(),
   });
 });
 
-// Test provider connectivity (also returns live models list)
+// Test provider connectivity (fast discovery)
 app.post('/api/test-connection', async (req, res) => {
   try {
     const { provider = 'doubao', apiKey, baseUrl } = req.body || {};
-    const effectiveKey = (apiKey && apiKey.trim()) || process.env.ARK_API_KEY || '';
-    const effectiveBaseUrl =
-      (baseUrl && baseUrl.trim()) ||
-      process.env.ARK_BASE_URL ||
-      'https://ark.cn-beijing.volces.com/api/v3';
-
-    const result = await testProviderConnection(provider, {
-      apiKey: effectiveKey,
-      baseUrl: effectiveBaseUrl,
+    const creds = resolveCredentials(provider, apiKey, baseUrl);
+    const result = await testProviderConnection(creds.provider, {
+      apiKey: creds.apiKey,
+      baseUrl: creds.baseUrl,
     });
     res.json(result);
   } catch (err) {
@@ -84,45 +116,73 @@ app.post('/api/test-connection', async (req, res) => {
   }
 });
 
-// List available models dynamically using bound API Key
+// Fast dynamic model discovery (6h TTL cache; pass forceRefresh=true to bypass)
 app.post('/api/models', async (req, res) => {
   try {
-    const { provider = 'doubao', apiKey, baseUrl } = req.body || {};
-    const effectiveKey = (apiKey && apiKey.trim()) || process.env.ARK_API_KEY || '';
-    const effectiveBaseUrl =
-      (baseUrl && baseUrl.trim()) ||
-      process.env.ARK_BASE_URL ||
-      'https://ark.cn-beijing.volces.com/api/v3';
-
-    const result = await listProviderModels(provider, {
-      apiKey: effectiveKey,
-      baseUrl: effectiveBaseUrl,
+    const {
+      provider = 'doubao',
+      apiKey,
+      baseUrl,
+      probe = false,
+      forceRefresh = false,
+    } = req.body || {};
+    const creds = resolveCredentials(provider, apiKey, baseUrl);
+    const result = await listProviderModels(creds.provider, {
+      apiKey: creds.apiKey,
+      baseUrl: creds.baseUrl,
+      probe: Boolean(probe),
+      forceRefresh: Boolean(forceRefresh),
     });
     res.json(result);
   } catch (err) {
     res.status(500).json({
       ok: false,
+      provider: normalizeProviderId(req.body?.provider),
+      probed: false,
+      latencyMs: 0,
       message: err.message || '获取模型列表失败',
       imageModels: [],
-      visionModels: [],
       allModels: [],
     });
   }
 });
 
-// Zero-cost probe whether a selected image generation model is activated
+// Dedicated async batch availability probe (max 5 concurrency per provider, 24h TTL cache)
+app.post('/api/models/probe', async (req, res) => {
+  try {
+    const {
+      provider = 'doubao',
+      apiKey,
+      baseUrl,
+      imageModelIds = [],
+      forceRefresh = false,
+    } = req.body || {};
+    const creds = resolveCredentials(provider, apiKey, baseUrl);
+    const result = await probeProviderModels(creds.provider, {
+      apiKey: creds.apiKey,
+      baseUrl: creds.baseUrl,
+      imageModelIds: Array.isArray(imageModelIds) ? imageModelIds : [],
+      forceRefresh: Boolean(forceRefresh),
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({
+      ok: false,
+      latencyMs: 0,
+      results: {},
+      message: err.message || '批量探测失败',
+    });
+  }
+});
+
+// Zero-cost probe whether a selected image model or custom Endpoint ID is activated
 app.post('/api/test-image-model', async (req, res) => {
   try {
     const { provider = 'doubao', apiKey, baseUrl, imageModel } = req.body || {};
-    const effectiveKey = (apiKey && apiKey.trim()) || process.env.ARK_API_KEY || '';
-    const effectiveBaseUrl =
-      (baseUrl && baseUrl.trim()) ||
-      process.env.ARK_BASE_URL ||
-      'https://ark.cn-beijing.volces.com/api/v3';
-
-    const result = await testProviderImageModel(provider, {
-      apiKey: effectiveKey,
-      baseUrl: effectiveBaseUrl,
+    const creds = resolveCredentials(provider, apiKey, baseUrl);
+    const result = await testProviderImageModel(creds.provider, {
+      apiKey: creds.apiKey,
+      baseUrl: creds.baseUrl,
       imageModel,
     });
     res.json(result);
@@ -135,27 +195,6 @@ app.post('/api/test-image-model', async (req, res) => {
   }
 });
 
-// Verify whether a selected vision model is activated and supports image input
-app.post('/api/test-vision-model', async (req, res) => {
-  try {
-    const { provider = 'doubao', apiKey, baseUrl, visionModel } = req.body || {};
-    const effectiveKey = (apiKey && apiKey.trim()) || process.env.ARK_API_KEY || '';
-    const effectiveBaseUrl =
-      (baseUrl && baseUrl.trim()) ||
-      process.env.ARK_BASE_URL ||
-      'https://ark.cn-beijing.volces.com/api/v3';
-
-    const result = await testProviderVisionModel(provider, {
-      apiKey: effectiveKey,
-      baseUrl: effectiveBaseUrl,
-      visionModel,
-    });
-    res.json(result);
-  } catch (err) {
-    res.status(500).json({ ok: false, message: err.message || '视觉模型检测失败' });
-  }
-});
-
 // Stateless image translation endpoint (in-memory only, zero files written to server disk)
 app.post('/api/translate-image', async (req, res) => {
   const startedAt = Date.now();
@@ -165,14 +204,12 @@ app.post('/api/translate-image', async (req, res) => {
       apiKey,
       baseUrl,
       imageModel,
-      visionModel,
       imageDataUri,
       targetLanguage,
       resolution = '2K',
       watermark = false,
       keepWords = '',
       customPrompt = '',
-      useVisionAssist = false,
     } = req.body || {};
 
     if (!imageDataUri || typeof imageDataUri !== 'string') {
@@ -182,36 +219,27 @@ app.post('/api/translate-image', async (req, res) => {
       return res.status(400).json({ error: '缺少目标语言配置 (targetLanguage)' });
     }
 
-    const effectiveKey = (apiKey && apiKey.trim()) || process.env.ARK_API_KEY || '';
-    const effectiveBaseUrl =
-      (baseUrl && baseUrl.trim()) ||
-      process.env.ARK_BASE_URL ||
-      'https://ark.cn-beijing.volces.com/api/v3';
+    const creds = resolveCredentials(provider, apiKey, baseUrl);
     const effectiveImageModel =
-      (imageModel && imageModel.trim()) ||
-      process.env.ARK_IMAGE_MODEL ||
-      '';
-    const effectiveVisionModel =
-      (visionModel && visionModel.trim()) ||
-      process.env.ARK_VISION_MODEL ||
-      '';
+      (imageModel && String(imageModel).trim()) ||
+      (creds.provider === 'doubao' ? (process.env.ARK_IMAGE_MODEL || '').trim() : '');
 
     if (!effectiveImageModel) {
-      return res.status(400).json({ error: '请先在「API 与模型配置」中绑定 API Key 并拉取选择图像翻译模型' });
+      return res
+        .status(400)
+        .json({ error: '请先在「API 与模型配置」中绑定 API Key 并选择图像翻译模型' });
     }
 
-    const rawResult = await runImageTranslation(provider, {
-      apiKey: effectiveKey,
-      baseUrl: effectiveBaseUrl,
+    const rawResult = await runImageTranslation(creds.provider, {
+      apiKey: creds.apiKey,
+      baseUrl: creds.baseUrl,
       imageModel: effectiveImageModel,
-      visionModel: effectiveVisionModel,
       imageDataUri,
       targetLanguage,
       resolution,
       watermark,
       keepWords,
       customPrompt,
-      useVisionAssist,
     });
 
     const outputDataUri = await resolveOutputDataUri({
@@ -226,7 +254,6 @@ app.post('/api/translate-image', async (req, res) => {
       outputUrl: outputDataUri,
       size: rawResult.size,
       prompt: rawResult.prompt,
-      textPairs: rawResult.textPairs || [],
       model: rawResult.model,
       resolution,
       durationMs: Date.now() - startedAt,
@@ -253,4 +280,6 @@ if (fs.existsSync(DIST_DIR)) {
 
 app.listen(PORT, HOST, () => {
   console.log(`[ImageTranslate Server] Stateless mode running at http://${HOST}:${PORT}`);
+  // Non-blocking background warmup of models.dev release_date metadata for Gemini sorting
+  getGeminiReleaseDateMap().catch(() => {});
 });

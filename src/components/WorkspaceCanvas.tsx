@@ -207,11 +207,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
               拖拽图片到这里，或点击上传
             </h2>
             <p className="text-[13px] text-[#71717A] mt-1.5">
-              支持上传 PNG / JPG / WEBP，也可以直接按{' '}
-              <kbd className="px-1.5 py-0.5 rounded bg-[#F4F4F2] border border-[#E5E5E0] font-mono text-[11.5px] text-[#27272A]">
-                Ctrl + V
-              </kbd>{' '}
-              粘贴截图
+              支持上传 PNG / JPG / WEBP 图片
             </p>
             <div className="mt-5 inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#18181B] text-white text-[13px] font-medium">
               <ImageIcon className="w-4 h-4" />
@@ -747,32 +743,6 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
 
               {showPromptPanel && (
                 <div className="w-full lg:w-[320px] border-t lg:border-t-0 lg:border-l border-[#EFEFEC] p-4 overflow-y-auto bg-white space-y-4">
-                  {lightboxItem.textPairs && lightboxItem.textPairs.length > 0 && (
-                    <div>
-                      <h4 className="text-[12.5px] font-semibold text-[#18181B] mb-2">
-                        识别文案对照（{lightboxItem.textPairs.length} 条）
-                      </h4>
-                      <div className="space-y-2">
-                        {lightboxItem.textPairs.map((pair, idx) => (
-                          <div
-                            key={idx}
-                            className="p-2.5 rounded-lg bg-[#FAFAF8] border border-[#EFEFEC] text-[12px]"
-                          >
-                            {pair.area && (
-                              <div className="text-[10.5px] text-[#0F766E] font-semibold mb-0.5">
-                                {pair.area}
-                              </div>
-                            )}
-                            <div className="text-[#71717A]">{pair.original}</div>
-                            <div className="text-[#18181B] font-medium mt-1">
-                              → {pair.translated}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
                   <div>
                     <h4 className="text-[12.5px] font-semibold text-[#18181B] mb-1.5">
                       模型提示词

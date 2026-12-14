@@ -1,5 +1,7 @@
 export type ResolutionTier = '1K' | '1.5K' | '2K' | '3K' | '4K';
 
+export type ProviderId = 'doubao' | 'openai' | 'gemini';
+
 export interface LanguageItem {
   code: string;
   name: string;
@@ -17,12 +19,6 @@ export interface UploadedImage {
   sizeBytes: number;
 }
 
-export interface TextPair {
-  original: string;
-  translated: string;
-  area?: string;
-}
-
 export interface TranslationResultItem {
   id: string;
   sourceImageId: string;
@@ -35,7 +31,6 @@ export interface TranslationResultItem {
   outputUrl?: string;
   remoteUrl?: string;
   prompt?: string;
-  textPairs?: TextPair[];
   model?: string;
   durationMs?: number;
   error?: string;
@@ -58,51 +53,77 @@ export interface RemoteModelItem {
   domain: string;
   ownedBy: string;
   created: number;
-  category: 'image' | 'vision' | 'video' | 'llm' | 'other';
+  category: 'image' | 'other';
   supportedResolutions?: ResolutionTier[];
   availability?: ModelAvailability;
   availabilityMessage?: string;
+  available?: boolean;
+  probe_ttl?: string;
 }
 
 export interface RemoteModelsResponse {
   ok: boolean;
+  provider?: ProviderId;
+  probed?: boolean;
+  latencyMs?: number;
   message: string;
   imageModels: RemoteModelItem[];
-  visionModels: RemoteModelItem[];
   allModels: RemoteModelItem[];
 }
 
+export interface ProbeModelsResponse {
+  ok: boolean;
+  latencyMs?: number;
+  results: Record<
+    string,
+    { availability: ModelAvailability; message?: string; probe_ttl?: string }
+  >;
+  message?: string;
+}
+
 export interface ProviderInfo {
-  id: string;
+  id: ProviderId;
   name: string;
+  shortName?: string;
+  engineHint?: string;
   status: 'ready' | 'planned';
   defaultBaseUrl: string;
+  keyPlaceholder?: string;
+  keyManagementUrl?: string;
+  activationUrl?: string;
+  supportsProbe?: boolean;
   imageModels: ModelOption[];
-  visionModels: ModelOption[];
 }
 
 export interface ServerConfig {
   hasServerApiKey: boolean;
-  defaultProvider: string;
+  serverKeys?: Partial<Record<ProviderId, boolean>>;
+  defaultProvider: ProviderId;
   defaults: {
     baseUrl: string;
     imageModel: string;
-    visionModel: string;
   };
   providers: ProviderInfo[];
 }
 
-export interface ModelSettings {
-  provider: string;
+export interface ProviderProfile {
   apiKey: string;
   baseUrl: string;
   imageModel: string;
   customImageModel: string;
   useCustomModel: boolean;
-  visionModel: string;
+}
+
+export interface ModelSettings {
+  provider: ProviderId;
+  apiKey: string;
+  baseUrl: string;
+  imageModel: string;
+  customImageModel: string;
+  useCustomModel: boolean;
   watermark: boolean;
-  useVisionAssist: boolean;
   concurrency: number;
+  profiles?: Partial<Record<ProviderId, ProviderProfile>>;
 }
 
 export interface HistoryTask {
@@ -125,7 +146,6 @@ export interface HistoryTask {
     resolution: ResolutionTier;
     outputUrl: string;
     prompt?: string;
-    textPairs?: TextPair[];
     model?: string;
     durationMs?: number;
   }>;
