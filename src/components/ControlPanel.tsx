@@ -400,7 +400,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                     双阶段视觉校对
                   </div>
                   <div className="text-[11px] text-[#71717A]">
-                    先用视觉模型提取并翻译文案，再重绘
+                    先调用多模态语言模型提取并翻译文案，再调用图像模型重绘
                   </div>
                 </div>
                 <input

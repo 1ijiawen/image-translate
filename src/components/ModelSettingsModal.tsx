@@ -11,8 +11,8 @@ import {
   RefreshCw,
   Search,
   ExternalLink,
-  Check,
   Wand2,
+  ChevronDown,
 } from 'lucide-react';
 import type {
   ModelAvailability,
@@ -53,7 +53,7 @@ const AVAILABILITY_META: Record<
   },
   not_open: {
     label: '未开通',
-    badgeClass: 'bg-rose-50 text-rose-700 border border-rose-200/80',
+    badgeClass: 'bg-rose-50/75 text-rose-600/90 border border-rose-200/50',
   },
   unavailable: {
     label: '不可用',
@@ -78,6 +78,7 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
     message: string;
   } | null>(null);
   const [modelSearch, setModelSearch] = useState('');
+  const [showAdvanced, setShowAdvanced] = useState(false);
   const [testingVision, setTestingVision] = useState(false);
   const [visionTestResult, setVisionTestResult] = useState<{
     ok: boolean;
@@ -264,6 +265,7 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
     setVisionTestResult(null);
     setProbedImageMap({});
     setModelSearch('');
+    setShowAdvanced(false);
 
     if (!remoteModels?.ok && hasKey) {
       fetchAvailableModels(settings.provider, settings.apiKey, settings.baseUrl, false);
@@ -367,6 +369,11 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
   if (!open) return null;
 
   const hasAnyKey = Boolean(draft.apiKey.trim() || serverConfig?.hasServerApiKey);
+  const defaultBaseUrl =
+    serverConfig?.defaults?.baseUrl || 'https://ark.cn-beijing.volces.com/api/v3';
+  const isBaseUrlModified = Boolean(
+    draft.baseUrl.trim() && draft.baseUrl.trim() !== defaultBaseUrl
+  );
 
   return (
     <div
@@ -378,7 +385,7 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="px-6 py-4 border-b border-[#EFEFEC] flex items-center justify-between shrink-0">
+        <div className="px-6 py-4 border-b border-[#F0F0F0] bg-white flex items-center justify-between shrink-0">
           <div>
             <h3 className="text-[15.5px] font-semibold text-[#18181B]">
               API 与模型配置
@@ -421,9 +428,9 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
             </div>
           </div>
 
-          {/* API Key + Base URL */}
-          <div className="space-y-3">
-            <div className="flex items-center justify-between gap-2">
+          {/* API Key */}
+          <div>
+            <div className="flex items-center justify-between gap-2 mb-2">
               <div className="flex items-center gap-2">
                 <label className="text-[12.5px] font-semibold text-[#27272A]">
                   火山方舟 API Key
@@ -502,7 +509,7 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
 
             {statusBanner && (
               <div
-                className={`px-3 py-2 rounded-lg text-[12px] flex items-start gap-2 overflow-hidden ${
+                className={`mt-2.5 px-3 py-2 rounded-lg text-[12px] flex items-start gap-2 overflow-hidden ${
                   statusBanner.ok
                     ? 'bg-teal-50 text-[#0F766E] border border-teal-200'
                     : 'bg-rose-50 text-rose-700 border border-rose-200'
@@ -516,24 +523,11 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
                 <span className="min-w-0 flex-1 break-all">{statusBanner.message}</span>
               </div>
             )}
-
-            <div>
-              <label className="block text-[12px] font-medium text-[#52524E] mb-1">
-                Base URL
-              </label>
-              <input
-                type="text"
-                value={draft.baseUrl}
-                onChange={(e) => setDraft({ ...draft, baseUrl: e.target.value })}
-                placeholder="https://ark.cn-beijing.volces.com/api/v3"
-                className="w-full px-3 py-1.5 text-[12.5px] bg-[#FAFAF8] border border-[#E5E5E0] rounded-lg focus:outline-none focus:bg-white focus:border-[#0F766E] font-mono"
-              />
-            </div>
           </div>
 
           {/* Model Picker */}
-          <div className="space-y-3 pt-3 border-t border-[#EFEFEC]">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="pt-5 border-t border-[#F0F0F0]">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
               <div className="flex items-center gap-2">
                 <label className="text-[12.5px] font-semibold text-[#27272A]">
                   图像模型
@@ -663,17 +657,17 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
                                 type="button"
                                 onClick={() => handleSelectImageModel(m.id)}
                                 title={avInfo.message || m.id}
-                                className={`p-2.5 rounded-lg border text-left transition-colors cursor-pointer ${
-                                  selected
-                                    ? isBlocked
-                                      ? 'border-rose-400 bg-rose-50/50'
-                                      : 'border-[#0F766E] bg-teal-50/60'
-                                    : isBlocked
-                                      ? 'border-[#E5E5E0] bg-[#FAFAF8] hover:border-rose-300 opacity-80 hover:opacity-100'
+                                className={`px-3 py-3 rounded-lg border text-left transition-all cursor-pointer ${
+                                  isBlocked
+                                    ? selected
+                                      ? 'border-dashed border-[#A1A1AA] ring-1 ring-[#D4D4CE] bg-[#F4F4F2] opacity-80'
+                                      : 'border-dashed border-[#D4D4CE] bg-[#F7F7F5] opacity-65 hover:opacity-85 hover:border-[#A1A1AA]'
+                                    : selected
+                                      ? 'border-[#0F766E] ring-1 ring-[#0F766E] bg-teal-50/60'
                                       : 'border-[#E5E5E0] hover:border-[#18181B] bg-white'
                                 }`}
                               >
-                                <div className="flex items-center justify-between gap-1.5">
+                                <div className="flex items-center justify-between gap-2">
                                   <span
                                     className={`text-[12px] font-semibold font-mono truncate ${
                                       isBlocked ? 'text-[#52524E]' : 'text-[#18181B]'
@@ -681,7 +675,7 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
                                   >
                                     {m.id}
                                   </span>
-                                  <div className="flex items-center gap-1 shrink-0">
+                                  <div className="flex items-center shrink-0">
                                     {isProbing ? (
                                       <Loader2 className="w-3 h-3 animate-spin text-[#71717A]" />
                                     ) : avMeta ? (
@@ -691,16 +685,9 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
                                         {avMeta.label}
                                       </span>
                                     ) : null}
-                                    {selected && (
-                                      <Check
-                                        className={`w-3.5 h-3.5 shrink-0 stroke-[2.5] ${
-                                          isBlocked ? 'text-rose-600' : 'text-[#0F766E]'
-                                        }`}
-                                      />
-                                    )}
                                   </div>
                                 </div>
-                                <div className="mt-1 flex items-center gap-1.5 text-[10.5px]">
+                                <div className="mt-1.5 flex items-center gap-1.5 text-[10.5px]">
                                   <span
                                     className={`px-1.5 py-0.2 rounded font-medium ${meta.badgeClass}`}
                                   >
@@ -725,121 +712,166 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
                   </div>
           </div>
 
-          {/* Vision Model & Concurrency */}
-          <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 pt-3 border-t border-[#EFEFEC]">
-            <div className="sm:col-span-7 min-w-0 space-y-1.5">
-              <div className="flex items-center justify-between gap-2">
-                <label className="text-[12px] font-semibold text-[#27272A]">
-                  双阶段辅助识图模型（多模态语言模型）
-                </label>
-                {visionModelInAccount === true ? (
-                  <span className="text-[10.5px] px-1.5 py-0.2 rounded bg-teal-50 text-[#0F766E] font-medium shrink-0">
-                    账号列表可见
-                  </span>
-                ) : visionModelInAccount === false ? (
-                  <span className="text-[10.5px] px-1.5 py-0.2 rounded bg-amber-50 text-amber-700 font-medium shrink-0">
-                    未在账号列表检测到
-                  </span>
-                ) : null}
-              </div>
-
-              <div className="flex gap-1.5">
-                <select
-                  value={hasAnyKey ? draft.visionModel : ''}
-                  disabled={!hasAnyKey || (liveVisionModels.length === 0 && !draft.visionModel)}
-                  onChange={(e) => {
-                    const nextModel = e.target.value;
-                    setDraft({ ...draft, visionModel: nextModel });
-                    if (hasAnyKey && nextModel) {
-                      runTestVisionModel(nextModel, draft.provider, draft.apiKey, draft.baseUrl);
-                    } else {
-                      setVisionTestResult(null);
-                    }
-                  }}
-                  className="flex-1 min-w-0 px-2.5 py-2 text-[12px] bg-[#FAFAF8] border border-[#E5E5E0] rounded-lg focus:outline-none focus:border-[#0F766E] cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
-                >
-                  {!hasAnyKey || (liveVisionModels.length === 0 && !draft.visionModel) ? (
-                    <option value="">请先输入 API Key</option>
-                  ) : (
-                    <>
-                      {!draft.visionModel && (
-                        <option value="">暂无已开通模型，请手动选择</option>
-                      )}
-                      {liveVisionModels.map((vm) => {
-                        const statusSuffix =
-                          vm.availability === 'available'
-                            ? '（已开通）'
-                            : vm.availability === 'not_open'
-                              ? '（未开通）'
-                              : '';
-                        return (
-                          <option key={`live_${vm.id}`} value={vm.id}>
-                            {vm.id}
-                            {statusSuffix}
-                          </option>
-                        );
-                      })}
-                      {draft.visionModel &&
-                        !liveVisionModels.some((vm) => vm.id === draft.visionModel) && (
-                          <option value={draft.visionModel}>{draft.visionModel}</option>
-                        )}
-                    </>
-                  )}
-                </select>
-              </div>
-
-              {testingVision ? (
-                <div className="px-2.5 py-1.5 rounded-lg text-[11.5px] flex items-center gap-1.5 bg-[#FAFAF8] text-[#71717A] border border-[#EFEFEC]">
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[#0F766E] shrink-0" />
-                  <span>正在检测模型可用性...</span>
-                </div>
-              ) : visionTestResult ? (
-                <div
-                  className={`px-2.5 py-1.5 rounded-lg text-[11.5px] flex items-start gap-1.5 leading-snug overflow-hidden ${
-                    visionTestResult.ok
-                      ? 'bg-teal-50 text-[#0F766E] border border-teal-200'
-                      : 'bg-rose-50 text-rose-700 border border-rose-200'
-                  }`}
-                >
-                  {visionTestResult.ok ? (
-                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                  ) : (
-                    <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                  )}
-                  <span className="min-w-0 flex-1 break-all">
-                    {visionTestResult.message}
-                  </span>
-                </div>
-              ) : null}
-            </div>
-
-            <div className="sm:col-span-5">
-              <label className="block text-[12px] font-semibold text-[#27272A] mb-1.5">
-                并发请求数：<span className="font-mono">{draft.concurrency}</span> 路
-              </label>
-              <input
-                type="range"
-                min={1}
-                max={4}
-                step={1}
-                value={draft.concurrency}
-                onChange={(e) =>
-                  setDraft({ ...draft, concurrency: Number(e.target.value) })
-                }
-                className="w-full accent-[#0F766E] cursor-pointer mt-2"
+          {/* Advanced Settings (Collapsible) */}
+          <div className="pt-5 border-t border-[#F0F0F0]">
+            <button
+              type="button"
+              onClick={() => setShowAdvanced((v) => !v)}
+              aria-expanded={showAdvanced}
+              className="w-full py-0.5 flex items-center justify-between text-[12.5px] font-semibold text-[#52524E] hover:text-[#18181B] cursor-pointer"
+            >
+              <span>高级设置</span>
+              <ChevronDown
+                className={`w-4 h-4 text-[#71717A] transition-transform ${
+                  showAdvanced ? 'rotate-180' : ''
+                }`}
               />
-              <div className="flex justify-between text-[11px] text-[#A1A1AA]">
-                <span>1</span>
-                <span>2 (推荐)</span>
-                <span>3</span>
-                <span>4</span>
+            </button>
+
+            {showAdvanced && (
+              <div className="mt-3 space-y-4 bg-[#FAFAF8] border border-[#E5E5E0] rounded-xl p-3.5">
+                <div className="min-w-0">
+                  <div className="flex items-center justify-between gap-2 mb-2">
+                    <label className="text-[12px] font-semibold text-[#27272A]">
+                      双阶段辅助识图翻译模型
+                    </label>
+                    {visionModelInAccount === true ? (
+                      <span className="text-[10.5px] px-1.5 py-0.2 rounded bg-teal-50 text-[#0F766E] font-medium shrink-0">
+                        账号列表可见
+                      </span>
+                    ) : visionModelInAccount === false ? (
+                      <span className="text-[10.5px] px-1.5 py-0.2 rounded bg-amber-50 text-amber-700 font-medium shrink-0">
+                        未在账号列表检测到
+                      </span>
+                    ) : null}
+                  </div>
+
+                  <div className="flex gap-1.5">
+                    <select
+                      value={hasAnyKey ? draft.visionModel : ''}
+                      disabled={!hasAnyKey || (liveVisionModels.length === 0 && !draft.visionModel)}
+                      onChange={(e) => {
+                        const nextModel = e.target.value;
+                        setDraft({ ...draft, visionModel: nextModel });
+                        if (hasAnyKey && nextModel) {
+                          runTestVisionModel(nextModel, draft.provider, draft.apiKey, draft.baseUrl);
+                        } else {
+                          setVisionTestResult(null);
+                        }
+                      }}
+                      className="flex-1 min-w-0 px-2.5 py-2 text-[12px] bg-white border border-[#E5E5E0] rounded-lg focus:outline-none focus:border-[#0F766E] cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+                    >
+                      {!hasAnyKey || (liveVisionModels.length === 0 && !draft.visionModel) ? (
+                        <option value="">请先输入 API Key</option>
+                      ) : (
+                        <>
+                          {!draft.visionModel && (
+                            <option value="">暂无已开通模型，请手动选择</option>
+                          )}
+                          {liveVisionModels.map((vm) => {
+                            const statusSuffix =
+                              vm.availability === 'available'
+                                ? '（已开通）'
+                                : vm.availability === 'not_open'
+                                  ? '（未开通）'
+                                  : '';
+                            return (
+                              <option key={`live_${vm.id}`} value={vm.id}>
+                                {vm.id}
+                                {statusSuffix}
+                              </option>
+                            );
+                          })}
+                          {draft.visionModel &&
+                            !liveVisionModels.some((vm) => vm.id === draft.visionModel) && (
+                              <option value={draft.visionModel}>{draft.visionModel}</option>
+                            )}
+                        </>
+                      )}
+                    </select>
+                  </div>
+
+                  {testingVision ? (
+                    <div className="mt-1.5 flex items-center gap-1.5 text-[11.5px] text-[#71717A]">
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-[#0F766E] shrink-0" />
+                      <span>正在检测模型可用性...</span>
+                    </div>
+                  ) : visionTestResult ? (
+                    <div
+                      title={visionTestResult.message}
+                      className={`mt-1.5 flex items-center gap-1.5 text-[11.5px] ${
+                        visionTestResult.ok ? 'text-[#0F766E]' : 'text-rose-600'
+                      }`}
+                    >
+                      {visionTestResult.ok ? (
+                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                      ) : (
+                        <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                      )}
+                      <span className="min-w-0 flex-1 truncate">
+                        {visionTestResult.ok
+                          ? '已开通，可用于双阶段识图校对'
+                          : visionTestResult.message}
+                      </span>
+                    </div>
+                  ) : null}
+                </div>
+
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                  <label className="text-[12px] font-semibold text-[#27272A]">
+                    并发请求数
+                  </label>
+                  <div className="bg-[#EFEFEC] p-1 rounded-lg inline-flex items-center gap-1 self-start sm:self-auto">
+                    {[1, 2, 3, 4].map((n) => {
+                      const active = draft.concurrency === n;
+                      return (
+                        <button
+                          key={n}
+                          type="button"
+                          onClick={() => setDraft({ ...draft, concurrency: n })}
+                          className={`px-3 py-1 rounded-md text-[12px] font-medium transition-all cursor-pointer whitespace-nowrap ${
+                            active
+                              ? 'bg-white text-[#18181B] shadow-2xs font-semibold'
+                              : 'text-[#71717A] hover:text-[#18181B]'
+                          }`}
+                        >
+                          {n === 2 ? '2 (推荐)' : n}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-2">
+                    <label className="text-[12px] font-semibold text-[#27272A]">
+                      Base URL
+                    </label>
+                    {isBaseUrlModified && (
+                      <button
+                        type="button"
+                        onClick={() => setDraft({ ...draft, baseUrl: defaultBaseUrl })}
+                        className="text-[11.5px] text-[#0F766E] hover:underline font-medium cursor-pointer"
+                      >
+                        恢复默认
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    type="text"
+                    value={draft.baseUrl}
+                    onChange={(e) => setDraft({ ...draft, baseUrl: e.target.value })}
+                    placeholder={defaultBaseUrl}
+                    className="w-full px-3 py-1.5 text-[12.5px] bg-white border border-[#E5E5E0] rounded-lg focus:outline-none focus:border-[#0F766E] font-mono"
+                  />
+                </div>
               </div>
-            </div>
+            )}
           </div>
         </div>
 
         {/* Footer */}
-        <div className="px-6 py-3 border-t border-[#EFEFEC] bg-[#FAFAF8] flex items-center justify-between gap-2 shrink-0">
+        <div className="px-6 py-3 border-t border-[#F0F0F0] bg-[#FAFAFA] flex items-center justify-between gap-2 shrink-0">
           <div className="text-[12px] text-[#71717A] flex items-center gap-1.5 min-w-0">
             <span className="shrink-0">当前模型：</span>
             <span className="font-mono font-semibold text-[#18181B] truncate">
