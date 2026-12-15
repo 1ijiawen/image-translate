@@ -7,12 +7,13 @@ import {
   ShieldCheck,
   Images,
 } from 'lucide-react';
-import type { HistoryTask, UploadedImage } from '../types';
+import type { HistoryTask, TranslationMode, UploadedImage } from '../types';
 
 interface HistorySidebarProps {
   items: HistoryTask[];
   activeTaskId: string | null;
-  sourceImage: UploadedImage | null;
+  mode: TranslationMode;
+  sourceImages: UploadedImage[];
   isGenerating: boolean;
   progressText: string;
   onSelectTask: (task: HistoryTask) => void;
@@ -45,7 +46,8 @@ function formatHistoryTime(ts: number): string {
 export const HistorySidebar: React.FC<HistorySidebarProps> = ({
   items,
   activeTaskId,
-  sourceImage,
+  mode,
+  sourceImages,
   isGenerating,
   progressText,
   onSelectTask,
@@ -55,20 +57,21 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
   const [confirmClearAll, setConfirmClearAll] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
+  const sourceImage = sourceImages[0] || null;
   const hasUnsavedDraft =
-    Boolean(sourceImage) &&
+    sourceImages.length > 0 &&
     (!activeTaskId || !items.some((item) => item.id === activeTaskId));
 
   return (
     <aside className="hidden lg:flex lg:w-[252px] xl:w-[272px] bg-white border-r border-[#E5E5E0] flex-col shrink-0 h-full overflow-hidden select-none">
       {/* Panel Header - aligns with center toolbar & right panel header */}
-      <div className="h-11 px-3.5 border-b border-[#EFEFEC] flex items-center justify-between gap-2 shrink-0">
+      <div className="h-11 px-4 border-b border-[#EFEFEC] flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
           <span className="w-[3px] h-3.5 rounded-full bg-[#18181B] shrink-0" />
           <span className="text-[12.5px] font-semibold text-[#18181B] truncate">
             项目历史
           </span>
-          <span className="text-[11px] font-mono tabular-nums px-1.5 py-0.2 rounded-md bg-[#F4F4F2] text-[#52524E]">
+          <span className="text-[11px] font-mono tabular-nums px-1.5 py-0.5 rounded-md bg-[#F4F4F2] text-[#52524E]">
             {items.length}
           </span>
         </div>
@@ -130,7 +133,18 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-1.5">
                   <span className="text-[12px] font-semibold text-[#18181B] truncate">
-                    {sourceImage.name}
+                    {mode === 'many-to-one' && sourceImages.length > 1
+                      ? `${sourceImage.name} 等 ${sourceImages.length} 张`
+                      : sourceImage.name}
+                  </span>
+                  <span
+                    className={`text-[9.5px] px-1.5 py-0.5 rounded font-medium shrink-0 ${
+                      mode === 'many-to-one'
+                        ? 'bg-teal-100/80 text-[#0F766E]'
+                        : 'bg-white/90 border border-[#CBE3DF] text-[#52524E]'
+                    }`}
+                  >
+                    {mode === 'many-to-one' ? '多图' : '单图'}
                   </span>
                 </div>
                 <div className="mt-1 flex items-center gap-1.5 text-[11px] text-[#0F766E] font-medium">
@@ -226,13 +240,26 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
 
                   <div className="flex-1 min-w-0">
                     <div className="flex items-start justify-between gap-1">
-                      <span
-                        className={`text-[12.5px] font-semibold truncate leading-snug ${
-                          isActive ? 'text-[#0F766E]' : 'text-[#18181B]'
-                        }`}
-                      >
-                        {task.sourceName}
-                      </span>
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span
+                          className={`text-[12.5px] font-semibold truncate leading-snug ${
+                            isActive ? 'text-[#0F766E]' : 'text-[#18181B]'
+                          }`}
+                        >
+                          {task.sourceName}
+                        </span>
+                        <span
+                          className={`text-[9.5px] px-1.5 py-0.5 rounded font-medium shrink-0 ${
+                            task.mode === 'many-to-one' || (task.sourceImages && task.sourceImages.length > 1)
+                              ? 'bg-teal-50 text-[#0F766E]'
+                              : 'bg-[#EFEFEC] text-[#52524E]'
+                          }`}
+                        >
+                          {task.mode === 'many-to-one' || (task.sourceImages && task.sourceImages.length > 1)
+                            ? '多图'
+                            : '单图'}
+                        </span>
+                      </div>
 
                       {!isConfirmingDelete && (
                         <button
@@ -256,7 +283,7 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
                       {task.languages.slice(0, 3).map((lang) => (
                         <span
                           key={lang.code}
-                          className={`text-[10px] px-1.5 py-0.2 rounded border leading-4 ${
+                          className={`text-[10px] px-1.5 py-0.5 rounded border leading-4 ${
                             isActive
                               ? 'bg-white/90 border-[#CBE3DF] text-[#0F766E]'
                               : 'bg-white border-[#E5E5E0] text-[#52524E]'
@@ -266,7 +293,7 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
                         </span>
                       ))}
                       {task.languages.length > 3 && (
-                        <span className="text-[10px] px-1.5 py-0.2 rounded bg-[#EFEFEC] text-[#71717A] leading-4 font-mono tabular-nums">
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#EFEFEC] text-[#71717A] leading-4 font-mono tabular-nums">
                           +{task.languages.length - 3}
                         </span>
                       )}

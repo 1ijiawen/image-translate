@@ -4,6 +4,7 @@
 
 import {
   inferSeedreamResolutions,
+  resolveSeedreamPixelSize,
   RESOLUTION_ORDER,
   MAX_PROBE_CONCURRENCY,
   sortModelsByReleaseTime,
@@ -30,6 +31,9 @@ export async function translateImageWithDoubao({
   imageDataUri,
   targetLanguage,
   resolution = '2K',
+  sourceWidth = 0,
+  sourceHeight = 0,
+  matchSourceSize = true,
   watermark = false,
   keepWords = '',
   customPrompt = '',
@@ -54,11 +58,23 @@ export async function translateImageWithDoubao({
   });
 
   const endpoint = `${resolvedBaseUrl}/images/generations`;
-  const payload = {
+
+  // Prefer an explicit "WIDTHxHEIGHT" that keeps the source aspect ratio (exact source pixels when in range)
+  const pixelSize = resolveSeedreamPixelSize({
+    modelId: resolvedImageModel,
+    resolution,
+    sourceWidth,
+    sourceHeight,
+    matchSource: matchSourceSize !== false,
+  });
+  let requestedSize = pixelSize ? pixelSize.size : resolution;
+  let sizeMode = pixelSize ? pixelSize.mode : 'tier';
+
+  let payload = {
     model: resolvedImageModel,
     prompt,
     image: imageDataUri,
-    size: resolution,
+    size: requestedSize,
     response_format: 'url',
     watermark: Boolean(watermark),
   };
@@ -84,6 +100,22 @@ export async function translateImageWithDoubao({
   }
 
   let result = await postGenerate(payload);
+
+  // If this model rejects the explicit pixel size (out of range / unsupported format), retry once with the tier string
+  if (!result.ok && pixelSize && result.status === 400) {
+    const errMsg = String(result.json?.error?.message || result.json?.message || '');
+    const errCode = String(result.json?.error?.code || '');
+    const isSizeError = /size|pixel|resolution|aspect|ratio/i.test(errMsg) && !/ModelNotOpen/i.test(errCode);
+    if (isSizeError) {
+      console.warn(
+        `[doubao] size "${requestedSize}" rejected by ${resolvedImageModel}, falling back to "${resolution}": ${errMsg}`
+      );
+      requestedSize = resolution;
+      sizeMode = 'tier-fallback';
+      payload = { ...payload, size: resolution };
+      result = await postGenerate(payload);
+    }
+  }
 
   // If a specific Seedream version rejects an optional param (e.g. watermark), strip it and retry once
   if (!result.ok) {
@@ -127,7 +159,9 @@ export async function translateImageWithDoubao({
   return {
     remoteUrl: firstItem.url || null,
     b64Json: firstItem.b64_json || null,
-    size: firstItem.size || resolution,
+    size: firstItem.size || requestedSize,
+    requestedSize,
+    sizeMode,
     prompt,
     model: resolvedImageModel,
   };

@@ -26,6 +26,7 @@ import type {
   ServerConfig,
 } from '../types';
 import {
+  ENABLED_PROVIDERS,
   PROVIDER_ORDER,
   applyProviderProfileToSettings,
   carryOverAvailability,
@@ -708,7 +709,7 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
             aria-label="模型服务商"
             className="px-2.5 pb-3 md:pb-2 flex md:flex-col gap-1 overflow-x-auto md:overflow-visible"
           >
-            {PROVIDER_ORDER.map((pid) => {
+            {ENABLED_PROVIDERS.map((pid) => {
               const meta = getProviderMeta(pid, serverConfig);
               const prof = profiles[pid];
               const configured = Boolean(
@@ -741,7 +742,7 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
                         {meta.shortName || meta.name}
                       </span>
                       {isCurrentActiveInApp && (
-                        <span className="text-[10px] px-1.5 py-0.2 rounded bg-teal-50 text-[#0F766E] font-medium shrink-0">
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-teal-50 text-[#0F766E] font-medium shrink-0">
                           当前
                         </span>
                       )}
@@ -1059,7 +1060,7 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
                   <Sparkles className="w-3.5 h-3.5 text-[#0F766E]" />
                   <span>图像重绘模型</span>
                   {liveImageModels.length > 0 && (
-                    <span className="text-[11px] font-mono font-medium px-1.5 py-0.2 rounded bg-[#F4F4F2] text-[#71717A] tabular-nums">
+                    <span className="text-[11px] font-mono font-medium px-1.5 py-0.5 rounded bg-[#F4F4F2] text-[#71717A] tabular-nums">
                       {liveImageModels.length}
                     </span>
                   )}
@@ -1309,7 +1310,7 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
                                         {m.supportedResolutions.map((tier) => (
                                           <span
                                             key={tier}
-                                            className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-[#F4F4F2] text-[#52524E]"
+                                            className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#F4F4F2] text-[#52524E]"
                                           >
                                             {tier}
                                           </span>

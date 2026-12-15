@@ -33,7 +33,7 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/35 backdrop-blur-[1px] flex justify-start"
+      className="fixed inset-0 z-50 bg-[#18181B]/35 backdrop-blur-[2px] flex justify-start"
       onClick={onClose}
     >
       <div
@@ -126,9 +126,22 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
 
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[13px] font-semibold text-[#18181B] truncate">
-                        {task.sourceName}
-                      </span>
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="text-[13px] font-semibold text-[#18181B] truncate">
+                          {task.sourceName}
+                        </span>
+                        <span
+                          className={`text-[10px] px-1.5 py-0.5 rounded font-medium shrink-0 ${
+                            task.mode === 'many-to-one' || (task.sourceImages && task.sourceImages.length > 1)
+                              ? 'bg-teal-50 text-[#0F766E]'
+                              : 'bg-[#EFEFEC] text-[#52524E]'
+                          }`}
+                        >
+                          {task.mode === 'many-to-one' || (task.sourceImages && task.sourceImages.length > 1)
+                            ? '多图'
+                            : '单图'}
+                        </span>
+                      </div>
                       {confirmDeleteId === task.id ? (
                         <div className="flex items-center gap-1 shrink-0">
                           <button

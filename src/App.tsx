@@ -2,23 +2,27 @@ import { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import { X } from 'lucide-react';
 import type {
   HistoryTask,
+  LanguagePreset,
   ModelSettings,
   ProbeModelsResponse,
   ProviderId,
   RemoteModelsResponse,
   ResolutionTier,
   ServerConfig,
+  TranslationMode,
   TranslationResultItem,
   UploadedImage,
 } from './types';
 import {
   PROVIDER_DEFAULTS,
   PROVIDER_ORDER,
+  applyProviderProfileToSettings,
   carryOverAvailability,
   getProfileFromSettings,
   hashCredentialFingerprint,
   hasServerKeyForProvider,
   inferSupportedResolutions,
+  isProviderEnabled,
   mergeProbeResultsIntoModels,
   normalizeProviderId,
 } from './utils/providers';
@@ -34,16 +38,41 @@ import {
   measureImageDataUri,
   type SizeFitMode,
 } from './utils/imageResize';
+import {
+  loadLanguagePresets,
+  saveLanguagePresets,
+  sanitizeLangCodes,
+} from './utils/languagePresets';
 import { TopNav } from './components/TopNav';
 import { HistorySidebar } from './components/HistorySidebar';
 import { ControlPanel } from './components/ControlPanel';
 import { WorkspaceCanvas } from './components/WorkspaceCanvas';
 import { MoreLanguagesModal } from './components/MoreLanguagesModal';
+import {
+  LanguagePresetModal,
+  type PresetModalMode,
+} from './components/LanguagePresetModal';
 import { ModelSettingsModal } from './components/ModelSettingsModal';
 import { HistoryDrawer } from './components/HistoryDrawer';
+import { SourceImageLightbox } from './components/SourceImageLightbox';
 
 const SETTINGS_STORAGE_KEY = 'image-translate-studio:settings:v1';
 const MODELS_CACHE_STORAGE_KEY = 'image-translate-studio:models-cache:v1';
+const ALLOWED_IMAGE_MIME_TYPES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/jpg',
+  'image/webp',
+]);
+const ALLOWED_IMAGE_EXT_RE = /\.(png|jpe?g|webp)$/i;
+
+function isSupportedImageFile(file: File): boolean {
+  const mime = (file.type || '').toLowerCase().trim();
+  if (mime) {
+    return ALLOWED_IMAGE_MIME_TYPES.has(mime);
+  }
+  return ALLOWED_IMAGE_EXT_RE.test(file.name || '');
+}
 
 interface CachedProviderModelsEntry {
   credHash: string;
@@ -113,12 +142,20 @@ function loadSavedSettings(): ModelSettings {
     if (!raw) return DEFAULT_SETTINGS;
     const parsed = JSON.parse(raw);
     const provider = normalizeProviderId(parsed?.provider);
-    const merged: ModelSettings = {
+    let merged: ModelSettings = {
       ...DEFAULT_SETTINGS,
       ...parsed,
       provider,
       baseUrl: parsed?.baseUrl || PROVIDER_DEFAULTS[provider].defaultBaseUrl,
     };
+    // Saved provider is currently hidden -> switch to the Ark (doubao) profile
+    if (!isProviderEnabled(provider)) {
+      merged = applyProviderProfileToSettings(
+        merged,
+        'doubao',
+        getProfileFromSettings(merged, 'doubao')
+      );
+    }
     if (!merged.apiKey || !merged.apiKey.trim()) {
       return {
         ...merged,
@@ -192,6 +229,7 @@ export function App() {
   remoteModelsRef.current = remoteModelsByProvider;
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
+  const storageNoticedTaskRef = useRef<string | null>(null);
 
   const handleRemoteModelsLoaded = useCallback(
     (providerId: ProviderId, res: RemoteModelsResponse | null) => {
@@ -210,7 +248,9 @@ export function App() {
     []
   );
 
-  const [sourceImage, setSourceImage] = useState<UploadedImage | null>(null);
+  const [mode, setMode] = useState<TranslationMode>('one-to-many');
+  const [sourceImages, setSourceImages] = useState<UploadedImage[]>([]);
+  const [activePreviewId, setActivePreviewId] = useState<string | null>(null);
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
   const [selectedLangCodes, setSelectedLangCodes] = useState<string[]>([]);
   const [resolution, setResolution] = useState<ResolutionTier>('1K');
@@ -225,6 +265,18 @@ export function App() {
   const [progressText, setProgressText] = useState('');
 
   const [showMoreLangs, setShowMoreLangs] = useState(false);
+  const [inspectedSourceImage, setInspectedSourceImage] = useState<UploadedImage | null>(null);
+  const [languagePresets, setLanguagePresets] = useState<LanguagePreset[]>(loadLanguagePresets);
+  const [presetModal, setPresetModal] = useState<{
+    open: boolean;
+    mode: PresetModalMode;
+    editingPreset: LanguagePreset | null;
+    prefillCodes?: string[];
+  }>({
+    open: false,
+    mode: 'manage',
+    editingPreset: null,
+  });
   const [showSettings, setShowSettings] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [historySidebarOpen, setHistorySidebarOpen] = useState(true);
@@ -433,22 +485,132 @@ export function App() {
     [showToast, serverConfig, handleRemoteModelsLoaded]
   );
 
+  const activeSourceImage = useMemo(
+    () => sourceImages.find((img) => img.id === activePreviewId) || sourceImages[0] || null,
+    [sourceImages, activePreviewId]
+  );
+
+  const handleModeChange = useCallback(
+    (nextMode: TranslationMode) => {
+      if (isGenerating || nextMode === mode) return;
+      if (results.length > 0 || activeTaskId) {
+        setSourceImages([]);
+        setActivePreviewId(null);
+        setActiveTaskId(null);
+        setResults([]);
+        setSelectedLangCodes([]);
+      } else if (nextMode === 'one-to-many' && sourceImages.length > 1) {
+        setSourceImages((prev) => (prev[0] ? [prev[0]] : []));
+        setActivePreviewId(sourceImages[0]?.id || null);
+      }
+      setMode(nextMode);
+    },
+    [isGenerating, mode, results.length, activeTaskId, sourceImages]
+  );
+
   const handleSelectFiles = useCallback(
-    async (files: FileList | File[]) => {
-      const firstImage = Array.from(files).find((f) => f.type.startsWith('image/'));
-      if (!firstImage) {
-        showToast('请上传 PNG / JPG / WEBP 图片文件', 'error');
+    async (files: FileList | File[], behavior: 'auto' | 'append' = 'auto') => {
+      if (isGenerating) {
+        showToast('生成进行中，请等待完成后再添加或更换图片', 'error');
         return;
       }
-      const loaded = await readImageFile(firstImage);
-      setSourceImage(loaded);
-      setActiveTaskId(null);
-      setResults([]);
-      setSelectedLangCodes([]);
-      showToast(`已加载图片「${loaded.name}」`, 'success');
+      const fileList = Array.from(files);
+      if (fileList.length === 0) return;
+      const validFiles = fileList.filter(isSupportedImageFile);
+      if (validFiles.length === 0) {
+        showToast('仅支持上传 PNG / JPG / WEBP 格式图片', 'error');
+        return;
+      }
+
+      const loadedImages: UploadedImage[] = [];
+      let failedCount = 0;
+      for (const file of validFiles) {
+        try {
+          const loaded = await readImageFile(file);
+          if (loaded.width > 0 && loaded.height > 0) {
+            loadedImages.push(loaded);
+          } else {
+            failedCount++;
+          }
+        } catch {
+          failedCount++;
+        }
+      }
+
+      if (loadedImages.length === 0) {
+        showToast('图片无法解析，请确认文件为有效的 PNG / JPG / WEBP 图片', 'error');
+        return;
+      }
+
+      const skippedCount = fileList.length - validFiles.length + failedCount;
+      const extraNote = skippedCount > 0 ? `（已跳过 ${skippedCount} 个非支持或无效文件）` : '';
+
+      if (behavior === 'append') {
+        setMode('many-to-one');
+        setSourceImages((prev) => [...prev, ...loadedImages]);
+        setActivePreviewId(loadedImages[0].id);
+        if (loadedImages.length === 1 && skippedCount === 0) {
+          showToast(`已追加图片「${loadedImages[0].name}」到多图队列`, 'success');
+        } else {
+          showToast(`已追加 ${loadedImages.length} 张源图${extraNote}`, 'success');
+        }
+        return;
+      }
+
+      // Auto mode: 1 image -> 单图模式, >=2 images -> 多图模式
+      if (loadedImages.length === 1) {
+        setMode('one-to-many');
+        setSourceImages([loadedImages[0]]);
+        setActivePreviewId(loadedImages[0].id);
+        setActiveTaskId(null);
+        setResults([]);
+        setSelectedLangCodes([]);
+        showToast(`已加载图片「${loadedImages[0].name}」${extraNote}`, 'success');
+      } else {
+        setMode('many-to-one');
+        setSourceImages(loadedImages);
+        setActivePreviewId(loadedImages[0].id);
+        setActiveTaskId(null);
+        setResults([]);
+        showToast(
+          `已导入 ${loadedImages.length} 张图片，自动切换至「多图模式」${extraNote}`,
+          'success'
+        );
+      }
     },
-    [showToast]
+    [isGenerating, showToast]
   );
+
+  const handleRemoveSourceImage = useCallback(
+    (id?: string) => {
+      if (isGenerating) return;
+      if (!id || mode === 'one-to-many') {
+        setSourceImages([]);
+        setActivePreviewId(null);
+        setActiveTaskId(null);
+        setResults([]);
+        return;
+      }
+      setSourceImages((prev) => {
+        const next = prev.filter((img) => img.id !== id);
+        setActivePreviewId((curr) => (curr === id ? next[0]?.id || null : curr));
+        if (next.length === 0) {
+          setActiveTaskId(null);
+        }
+        return next;
+      });
+      setResults((prev) => prev.filter((r) => r.sourceImageId !== id));
+    },
+    [isGenerating, mode]
+  );
+
+  const handleClearSourceImages = useCallback(() => {
+    if (isGenerating) return;
+    setSourceImages([]);
+    setActivePreviewId(null);
+    setActiveTaskId(null);
+    setResults([]);
+  }, [isGenerating]);
 
   // Global clipboard paste (single image)
   useEffect(() => {
@@ -462,7 +624,7 @@ export function App() {
           const f = item.getAsFile();
           if (f) {
             e.preventDefault();
-            handleSelectFiles([f]);
+            handleSelectFiles([f], mode === 'many-to-one' && sourceImages.length > 0 && results.length === 0 ? 'append' : 'auto');
             return;
           }
         }
@@ -470,7 +632,7 @@ export function App() {
     };
     window.addEventListener('paste', onPaste);
     return () => window.removeEventListener('paste', onPaste);
-  }, [handleSelectFiles]);
+  }, [handleSelectFiles, mode, sourceImages.length, results.length]);
 
   const handleToggleLanguage = useCallback((code: string) => {
     setSelectedLangCodes((prev) => {
@@ -479,6 +641,65 @@ export function App() {
       return [...prev, code];
     });
   }, []);
+
+  const handleApplyLanguagePreset = useCallback(
+    (preset: LanguagePreset) => {
+      const validCodes = sanitizeLangCodes(preset.langCodes);
+      if (validCodes.length === 0) {
+        showToast('该预设中没有可用语种', 'error');
+        return;
+      }
+      setSelectedLangCodes(validCodes);
+    },
+    [showToast]
+  );
+
+  const handleSaveLanguagePreset = useCallback(
+    (input: { id?: string; name: string; langCodes: string[] }) => {
+      const now = Date.now();
+      const cleanCodes = sanitizeLangCodes(input.langCodes);
+      if (!input.name.trim() || cleanCodes.length === 0) return;
+
+      setLanguagePresets((prev) => {
+        let next: LanguagePreset[];
+        if (input.id) {
+          next = prev.map((p) =>
+            p.id === input.id
+              ? { ...p, name: input.name.trim(), langCodes: cleanCodes, updatedAt: now }
+              : p
+          );
+        } else {
+          const created: LanguagePreset = {
+            id: `preset_${now}_${Math.random().toString(36).slice(2, 7)}`,
+            name: input.name.trim(),
+            langCodes: cleanCodes,
+            createdAt: now,
+            updatedAt: now,
+          };
+          next = [...prev, created];
+        }
+        saveLanguagePresets(next);
+        return next;
+      });
+      showToast(
+        input.id ? `已更新预设「${input.name.trim()}」` : `已保存预设「${input.name.trim()}」`,
+        'success'
+      );
+    },
+    [showToast]
+  );
+
+  const handleDeleteLanguagePreset = useCallback(
+    (id: string) => {
+      setLanguagePresets((prev) => {
+        const next = prev.filter((p) => p.id !== id);
+        saveLanguagePresets(next);
+        return next;
+      });
+      showToast('已删除语言预设', 'info');
+    },
+    [showToast]
+  );
 
   // Languages already generated in the current project
   const generatedLangCodes = useMemo(() => {
@@ -528,8 +749,8 @@ export function App() {
         prev.map((r) => (r.id === item.id ? { ...r, status: 'loading', error: undefined } : r))
       );
 
-      const targetWidth = item.sourceWidth || sourceImage?.width || 0;
-      const targetHeight = item.sourceHeight || sourceImage?.height || 0;
+      const targetWidth = item.sourceWidth || activeSourceImage?.width || 0;
+      const targetHeight = item.sourceHeight || activeSourceImage?.height || 0;
 
       try {
         const res = await fetch('/api/translate-image', {
@@ -545,6 +766,7 @@ export function App() {
             resolution: item.resolution,
             sourceWidth: targetWidth,
             sourceHeight: targetHeight,
+            matchSourceSize,
             watermark: false,
             keepWords,
             customPrompt,
@@ -636,17 +858,20 @@ export function App() {
         return failed;
       }
     },
-    [settings, effectiveImageModel, keepWords, customPrompt, sourceImage, matchSourceSize, sizeFitMode]
+    [settings, effectiveImageModel, keepWords, customPrompt, activeSourceImage, matchSourceSize, sizeFitMode]
   );
 
   const persistProjectHistory = useCallback(
     async (
       taskId: string,
       allResults: TranslationResultItem[],
-      srcImg: UploadedImage
+      srcImages: UploadedImage[],
+      taskMode: TranslationMode,
+      createdAtOverride?: number,
+      cachedThumbs?: Map<string, string>
     ) => {
       const succeeded = allResults.filter((i) => i && i.status === 'success' && i.outputUrl);
-      if (succeeded.length === 0) return;
+      if (succeeded.length === 0 || srcImages.length === 0) return;
 
       const langMap = new Map<string, TranslationResultItem['language']>();
       for (const s of succeeded) {
@@ -655,15 +880,30 @@ export function App() {
         }
       }
 
-      const thumb = await createThumbDataUri(srcImg.dataUri);
+      const persistedSources = await Promise.all(
+        srcImages.map(async (img) => ({
+          id: img.id,
+          name: img.name,
+          thumb: cachedThumbs?.get(img.id) || (await createThumbDataUri(img.dataUri)),
+          dataUri: img.dataUri,
+          width: img.width,
+          height: img.height,
+        }))
+      );
+      const primary = persistedSources[0];
       const historyEntry: HistoryTask = {
         id: taskId,
-        createdAt: Date.now(),
+        createdAt: createdAtOverride || Date.now(),
+        mode: taskMode,
         model: effectiveImageModel,
         resolution,
-        sourceThumb: thumb,
-        sourceDataUri: srcImg.dataUri,
-        sourceName: srcImg.name,
+        sourceThumb: primary.thumb,
+        sourceDataUri: primary.dataUri,
+        sourceName:
+          persistedSources.length > 1
+            ? `${primary.name} 等 ${persistedSources.length} 张`
+            : primary.name,
+        sourceImages: persistedSources,
         keepWords,
         customPrompt,
         languages: Array.from(langMap.values()),
@@ -686,17 +926,39 @@ export function App() {
       };
 
       try {
-        const items = await saveHistoryTask(historyEntry);
+        const { items, prunedForQuotaCount, prunedForLimitCount } =
+          await saveHistoryTask(historyEntry);
         setHistoryItems(items);
+        if (storageNoticedTaskRef.current !== taskId) {
+          if (prunedForQuotaCount > 0) {
+            storageNoticedTaskRef.current = taskId;
+            showToast(
+              `浏览器本地存储空间不足，已自动清理 ${prunedForQuotaCount} 条最早的历史记录，建议生成后及时打包下载`,
+              'info'
+            );
+          } else if (prunedForLimitCount > 0) {
+            storageNoticedTaskRef.current = taskId;
+            showToast(
+              `本地历史已达上限（30 条），已自动清理 ${prunedForLimitCount} 条最早记录`,
+              'info'
+            );
+          }
+        }
       } catch {
-        // IndexedDB quota or disabled in private mode; non-fatal
+        if (storageNoticedTaskRef.current !== taskId) {
+          storageNoticedTaskRef.current = taskId;
+          showToast(
+            '当前批次超出浏览器本地存储上限，无法写入历史记录，请生成后直接点击「打包下载」保存',
+            'error'
+          );
+        }
       }
     },
-    [effectiveImageModel, resolution, keepWords, customPrompt]
+    [effectiveImageModel, resolution, keepWords, customPrompt, showToast]
   );
 
   const handleGenerate = async () => {
-    if (!sourceImage) {
+    if (sourceImages.length === 0) {
       showToast('请先上传或粘贴图片', 'error');
       return;
     }
@@ -745,27 +1007,34 @@ export function App() {
     if (!activeTaskId) {
       setActiveTaskId(taskId);
     }
+    const existingHistoryItem = activeTaskId
+      ? historyItems.find((h) => h.id === activeTaskId)
+      : undefined;
+    const taskCreatedAt = existingHistoryItem?.createdAt || Date.now();
 
+    const targetSources = mode === 'many-to-one' ? sourceImages : sourceImages.slice(0, 1);
     const queue: TranslationResultItem[] = [];
-    for (const lang of languages) {
-      const existingMaxVariant = existingResults
-        .filter((r) => r.language.code === lang.code)
-        .reduce((max, r) => Math.max(max, r.variantIndex || 1), 0);
+    for (const srcImg of targetSources) {
+      for (const lang of languages) {
+        const existingMaxVariant = existingResults
+          .filter((r) => r.sourceImageId === srcImg.id && r.language.code === lang.code)
+          .reduce((max, r) => Math.max(max, r.variantIndex || 1), 0);
 
-      for (let v = 1; v <= countPerPair; v++) {
-        queue.push({
-          id: `res_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-          sourceImageId: sourceImage.id,
-          sourceImageName: sourceImage.name,
-          sourceDataUri: sourceImage.dataUri,
-          sourceWidth: sourceImage.width,
-          sourceHeight: sourceImage.height,
-          language: lang,
-          variantIndex: existingMaxVariant + v,
-          resolution,
-          status: 'queued',
-          createdAt: Date.now(),
-        });
+        for (let v = 1; v <= countPerPair; v++) {
+          queue.push({
+            id: `res_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+            sourceImageId: srcImg.id,
+            sourceImageName: srcImg.name,
+            sourceDataUri: srcImg.dataUri,
+            sourceWidth: srcImg.width,
+            sourceHeight: srcImg.height,
+            language: lang,
+            variantIndex: existingMaxVariant + v,
+            resolution,
+            status: 'queued',
+            createdAt: Date.now(),
+          });
+        }
       }
     }
 
@@ -773,6 +1042,13 @@ export function App() {
     setIsGenerating(true);
     let completedCount = 0;
     setProgressText(`生成中 0/${queue.length}`);
+
+    const thumbCache = new Map<string, string>();
+    await Promise.all(
+      targetSources.map(async (img) => {
+        thumbCache.set(img.id, await createThumbDataUri(img.dataUri));
+      })
+    );
 
     const concurrency = Math.max(1, Math.min(4, settings.concurrency || 2));
     let nextIndex = 0;
@@ -788,11 +1064,18 @@ export function App() {
         completedCount++;
         setProgressText(`生成中 ${completedCount}/${queue.length}`);
 
-        // Persist immediately after each successful image so partial results survive crashes/closes
+        // Persist immediately after each successful image into this single project's HistoryTask
         if (done.status === 'success' && done.outputUrl) {
           const snapshot = [...existingResults, ...finishedItems.filter(Boolean)];
           persistChain = persistChain.then(() =>
-            persistProjectHistory(taskId, snapshot, sourceImage)
+            persistProjectHistory(
+              taskId,
+              snapshot,
+              targetSources,
+              mode,
+              taskCreatedAt,
+              thumbCache
+            )
           );
         }
       }
@@ -824,17 +1107,25 @@ export function App() {
       return;
     }
     const done = await translateSingleItem(item);
-    if (done.status === 'success' && sourceImage) {
+    if (done.status === 'success' && sourceImages.length > 0) {
       const taskId = activeTaskId || `task_${Date.now()}`;
       if (!activeTaskId) setActiveTaskId(taskId);
       const updatedAll = results.map((r) => (r.id === item.id ? done : r));
-      await persistProjectHistory(taskId, updatedAll, sourceImage);
+      const existingHistoryItem = historyItems.find((h) => h.id === taskId);
+      await persistProjectHistory(
+        taskId,
+        updatedAll,
+        sourceImages,
+        mode,
+        existingHistoryItem?.createdAt
+      );
     }
   };
 
   const handleNewTask = () => {
     if (isGenerating) return;
-    setSourceImage(null);
+    setSourceImages([]);
+    setActivePreviewId(null);
     setActiveTaskId(null);
     setResults([]);
     setSelectedLangCodes([]);
@@ -844,30 +1135,61 @@ export function App() {
 
   const handleRestoreHistoryTask = async (task: HistoryTask) => {
     if (isGenerating) return;
-    const rawSourceUri = task.sourceDataUri || task.sourceThumb;
-    let resolvedSource: UploadedImage | null = null;
 
-    if (rawSourceUri) {
-      const dims = await new Promise<{ width: number; height: number }>((resolve) => {
-        const img = new Image();
-        img.onload = () => resolve({ width: img.naturalWidth, height: img.naturalHeight });
-        img.onerror = () => resolve({ width: 0, height: 0 });
-        img.src = rawSourceUri;
-      });
-      resolvedSource = {
-        id: `hist_src_${task.id}`,
-        name: task.sourceName || 'source.png',
-        dataUri: rawSourceUri,
-        width: dims.width,
-        height: dims.height,
-        sizeBytes: Math.round((rawSourceUri.length * 3) / 4),
-      };
+    const restoredSources: UploadedImage[] = [];
+    if (Array.isArray(task.sourceImages) && task.sourceImages.length > 0) {
+      for (const s of task.sourceImages) {
+        const rawUri = s.dataUri || s.thumb;
+        let width = s.width || 0;
+        let height = s.height || 0;
+        if ((!width || !height) && rawUri) {
+          const dims = await new Promise<{ width: number; height: number }>((resolve) => {
+            const img = new Image();
+            img.onload = () => resolve({ width: img.naturalWidth, height: img.naturalHeight });
+            img.onerror = () => resolve({ width: 0, height: 0 });
+            img.src = rawUri;
+          });
+          width = dims.width;
+          height = dims.height;
+        }
+        restoredSources.push({
+          id: s.id,
+          name: s.name || 'source.png',
+          dataUri: rawUri,
+          width,
+          height,
+          sizeBytes: Math.round((rawUri.length * 3) / 4),
+        });
+      }
+    } else {
+      const rawSourceUri = task.sourceDataUri || task.sourceThumb;
+      if (rawSourceUri) {
+        const dims = await new Promise<{ width: number; height: number }>((resolve) => {
+          const img = new Image();
+          img.onload = () => resolve({ width: img.naturalWidth, height: img.naturalHeight });
+          img.onerror = () => resolve({ width: 0, height: 0 });
+          img.src = rawSourceUri;
+        });
+        restoredSources.push({
+          id: `hist_src_${task.id}`,
+          name: task.sourceName || 'source.png',
+          dataUri: rawSourceUri,
+          width: dims.width,
+          height: dims.height,
+          sizeBytes: Math.round((rawSourceUri.length * 3) / 4),
+        });
+      }
     }
 
+    const restoredMode: TranslationMode =
+      task.mode === 'many-to-one' || restoredSources.length > 1
+        ? 'many-to-one'
+        : 'one-to-many';
+
+    setMode(restoredMode);
     setActiveTaskId(task.id);
-    if (resolvedSource) {
-      setSourceImage(resolvedSource);
-    }
+    setSourceImages(restoredSources);
+    setActivePreviewId(restoredSources[0]?.id || null);
 
     if (typeof task.keepWords === 'string') setKeepWords(task.keepWords);
     if (typeof task.customPrompt === 'string') setCustomPrompt(task.customPrompt);
@@ -875,14 +1197,20 @@ export function App() {
       setResolution(task.resolution);
     }
 
-    const restoredResults: TranslationResultItem[] = task.results.map((r) => ({
-      ...r,
-      sourceDataUri: rawSourceUri,
-      sourceWidth: resolvedSource?.width,
-      sourceHeight: resolvedSource?.height,
-      status: 'success',
-      createdAt: task.createdAt,
-    }));
+    const sourceMap = new Map(restoredSources.map((s) => [s.id, s]));
+    const fallbackSrc = restoredSources[0];
+    const restoredResults: TranslationResultItem[] = task.results.map((r) => {
+      const matched = sourceMap.get(r.sourceImageId) || fallbackSrc;
+      return {
+        ...r,
+        sourceImageId: matched?.id || r.sourceImageId,
+        sourceDataUri: matched?.dataUri || '',
+        sourceWidth: matched?.width,
+        sourceHeight: matched?.height,
+        status: 'success',
+        createdAt: task.createdAt,
+      };
+    });
     setResults(restoredResults);
     setSelectedLangCodes([]);
   };
@@ -919,7 +1247,7 @@ export function App() {
         onToggleHistorySidebar={() => setHistorySidebarOpen((v) => !v)}
         onOpenSettings={() => setShowSettings(true)}
         onNewTask={handleNewTask}
-        canReset={!isGenerating && (Boolean(sourceImage) || results.length > 0)}
+        canReset={!isGenerating && (sourceImages.length > 0 || results.length > 0)}
         historyCount={historyItems.length}
       />
 
@@ -929,7 +1257,8 @@ export function App() {
           <HistorySidebar
             items={historyItems}
             activeTaskId={activeTaskId}
-            sourceImage={sourceImage}
+            mode={mode}
+            sourceImages={sourceImages}
             isGenerating={isGenerating}
             progressText={progressText}
             onSelectTask={handleRestoreHistoryTask}
@@ -939,33 +1268,59 @@ export function App() {
         )}
 
         <WorkspaceCanvas
-          sourceImage={sourceImage}
+          mode={mode}
+          sourceImages={sourceImages}
+          activeSourceImage={activeSourceImage}
           results={results}
+          onSelectPreviewImage={setActivePreviewId}
           onSelectFiles={handleSelectFiles}
           onRetryItem={handleRetryItem}
-          onRemoveSourceImage={() => {
-            setSourceImage(null);
-            setActiveTaskId(null);
-            setResults([]);
-          }}
+          onRemoveSourceImage={handleRemoveSourceImage}
           onTriggerUpload={() => fileInputRef.current?.click()}
           onOpenSettings={() => setShowSettings(true)}
         />
 
         <ControlPanel
           fileInputRef={fileInputRef}
-          sourceImage={sourceImage}
+          mode={mode}
+          onModeChange={handleModeChange}
+          sourceImages={sourceImages}
+          activeSourceImage={activeSourceImage}
+          hasResults={results.length > 0}
+          onSelectPreviewImage={setActivePreviewId}
+          onInspectSourceImage={setInspectedSourceImage}
           onSelectFiles={handleSelectFiles}
-          onRemoveImage={() => {
-            setSourceImage(null);
-            setActiveTaskId(null);
-            setResults([]);
-          }}
+          onRemoveImage={handleRemoveSourceImage}
+          onClearImages={handleClearSourceImages}
           selectedLangCodes={selectedLangCodes}
           generatedLangCodes={generatedLangCodes}
           onToggleLanguage={handleToggleLanguage}
           onClearLanguages={() => setSelectedLangCodes([])}
           onOpenMoreLanguages={() => setShowMoreLangs(true)}
+          languagePresets={languagePresets}
+          onApplyLanguagePreset={handleApplyLanguagePreset}
+          onOpenCreateLanguagePreset={(prefillCurrent) =>
+            setPresetModal({
+              open: true,
+              mode: 'create',
+              editingPreset: null,
+              prefillCodes: prefillCurrent ? selectedLangCodes : [],
+            })
+          }
+          onOpenEditLanguagePreset={(preset) =>
+            setPresetModal({
+              open: true,
+              mode: 'edit',
+              editingPreset: preset,
+            })
+          }
+          onOpenManageLanguagePresets={() =>
+            setPresetModal({
+              open: true,
+              mode: 'manage',
+              editingPreset: null,
+            })
+          }
           resolution={resolution}
           supportedResolutions={supportedResolutions}
           onResolutionChange={setResolution}
@@ -995,6 +1350,19 @@ export function App() {
         onClose={() => setShowMoreLangs(false)}
       />
 
+      <LanguagePresetModal
+        open={presetModal.open}
+        initialMode={presetModal.mode}
+        editingPreset={presetModal.editingPreset}
+        prefillCodes={presetModal.prefillCodes}
+        currentSelectedCodes={selectedLangCodes}
+        presets={languagePresets}
+        onSavePreset={handleSaveLanguagePreset}
+        onDeletePreset={handleDeleteLanguagePreset}
+        onApplyPreset={handleApplyLanguagePreset}
+        onClose={() => setPresetModal((prev) => ({ ...prev, open: false }))}
+      />
+
       <ModelSettingsModal
         open={showSettings}
         settings={settings}
@@ -1012,6 +1380,13 @@ export function App() {
         onRestoreTask={handleRestoreHistoryTask}
         onDeleteTask={handleDeleteHistory}
         onClearAll={handleClearHistory}
+      />
+
+      <SourceImageLightbox
+        image={inspectedSourceImage}
+        images={sourceImages}
+        onSelectImage={setInspectedSourceImage}
+        onClose={() => setInspectedSourceImage(null)}
       />
 
       {/* Minimal Toast */}

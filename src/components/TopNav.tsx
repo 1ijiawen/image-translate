@@ -1,6 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
 import {
-  Languages,
   SlidersHorizontal,
   History,
   ChevronDown,
@@ -70,9 +69,11 @@ export const TopNav: React.FC<TopNavProps> = ({
       {/* Minimal Brand Identity + Sidebar Toggle */}
       <div className="flex items-center gap-2 md:gap-2.5 min-w-0">
         <div className="flex items-center gap-2 shrink-0">
-          <div className="w-7 h-7 rounded-lg bg-[#18181B] text-white flex items-center justify-center">
-            <Languages className="w-4 h-4" />
-          </div>
+          <img
+            src="/brand-icon.png"
+            alt="Image Translate"
+            className="w-7 h-7 rounded-lg object-cover shrink-0 shadow-2xs"
+          />
           <span className="text-[14px] md:text-[15px] font-semibold tracking-tight text-[#18181B] whitespace-nowrap">
             Image Translate
           </span>
@@ -151,18 +152,18 @@ export const TopNav: React.FC<TopNavProps> = ({
                     : '未选择模型')}
             </span>
             {hasKey && effectiveModel && settings.provider !== 'doubao' && (
-              <span className="hidden md:inline-block text-[10px] px-1.5 py-0.2 rounded bg-[#EFEFEC] text-[#52524E] font-medium shrink-0">
+              <span className="hidden md:inline-block text-[10px] px-1.5 py-0.5 rounded bg-[#EFEFEC] text-[#52524E] font-medium shrink-0">
                 {providerMeta.shortName || providerMeta.name}
               </span>
             )}
             {isActiveBlocked && (
-              <span className="text-[10px] px-1.5 py-0.2 rounded bg-rose-50 text-rose-700 border border-rose-200/80 font-semibold shrink-0">
+              <span className="text-[10px] px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200/80 font-semibold shrink-0">
                 {activeAvailability === 'not_open' ? '未开通' : '不可用'}
               </span>
             )}
             {liveImageModels.length > 0 && (
               <>
-                <span className="text-[10.5px] px-1.5 py-0.2 rounded bg-teal-50 text-[#0F766E] font-semibold shrink-0">
+                <span className="text-[10.5px] px-1.5 py-0.5 rounded bg-teal-50 text-[#0F766E] font-semibold shrink-0">
                   {liveImageModels.length}
                 </span>
                 <ChevronDown
@@ -243,7 +244,7 @@ export const TopNav: React.FC<TopNavProps> = ({
                               {m.supportedResolutions.map((tier) => (
                                 <span
                                   key={tier}
-                                  className={`text-[10px] font-mono px-1.5 py-0.2 rounded font-normal ${
+                                  className={`text-[10px] font-mono px-1.5 py-0.5 rounded font-normal ${
                                     active
                                       ? blocked
                                         ? 'bg-rose-100/70 text-rose-700'

@@ -52,6 +52,16 @@ export const PROVIDER_DEFAULTS: Record<ProviderId, ProviderInfo> = {
 
 export const PROVIDER_ORDER: ProviderId[] = ['doubao', 'openai', 'gemini'];
 
+/**
+ * Providers exposed in the UI. OpenAI / Gemini integrations are kept in code but hidden for now;
+ * add them back here to re-enable.
+ */
+export const ENABLED_PROVIDERS: ProviderId[] = ['doubao'];
+
+export function isProviderEnabled(id: ProviderId): boolean {
+  return ENABLED_PROVIDERS.includes(id);
+}
+
 export function normalizeProviderId(id?: string): ProviderId {
   const lower = String(id || 'doubao').toLowerCase().trim();
   if (lower === 'openai' || lower === 'chatgpt') return 'openai';

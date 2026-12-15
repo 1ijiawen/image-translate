@@ -71,22 +71,37 @@ export async function getAllHistoryTasks(): Promise<HistoryTask[]> {
   }
 }
 
-export async function saveHistoryTask(task: HistoryTask): Promise<HistoryTask[]> {
+export interface SaveHistoryResult {
+  items: HistoryTask[];
+  prunedForQuotaCount: number;
+  prunedForLimitCount: number;
+}
+
+export async function saveHistoryTask(task: HistoryTask): Promise<SaveHistoryResult> {
   const db = await openDb();
   try {
+    let prunedForQuotaCount = 0;
     try {
       await putTask(db, task);
     } catch (err) {
-      // If browser storage quota is exceeded, prune oldest tasks and retry once
-      const existing = await readAllFromDb(db);
-      const oldestIds = existing
-        .filter((t) => t.id !== task.id)
-        .slice(Math.max(0, existing.length - 5))
-        .map((t) => t.id);
-      if (oldestIds.length > 0) {
+      // If browser storage quota is exceeded, prune oldest tasks and retry
+      let saved = false;
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const existing = await readAllFromDb(db);
+        const others = existing.filter((t) => t.id !== task.id);
+        if (others.length === 0) break;
+        const oldestIds = others.slice(Math.max(0, others.length - 5)).map((t) => t.id);
         await deleteByIds(db, oldestIds);
-        await putTask(db, task);
-      } else {
+        prunedForQuotaCount += oldestIds.length;
+        try {
+          await putTask(db, task);
+          saved = true;
+          break;
+        } catch {
+          // continue pruning older tasks if still over quota
+        }
+      }
+      if (!saved) {
         throw err;
       }
     }
@@ -95,9 +110,17 @@ export async function saveHistoryTask(task: HistoryTask): Promise<HistoryTask[]>
     if (all.length > MAX_LOCAL_TASKS) {
       const toRemove = all.slice(MAX_LOCAL_TASKS).map((t) => t.id);
       await deleteByIds(db, toRemove);
-      return all.slice(0, MAX_LOCAL_TASKS);
+      return {
+        items: all.slice(0, MAX_LOCAL_TASKS),
+        prunedForQuotaCount,
+        prunedForLimitCount: toRemove.length,
+      };
     }
-    return all;
+    return {
+      items: all,
+      prunedForQuotaCount,
+      prunedForLimitCount: 0,
+    };
   } finally {
     db.close();
   }

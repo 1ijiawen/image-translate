@@ -2,12 +2,22 @@ export type ResolutionTier = '1K' | '1.5K' | '2K' | '3K' | '4K';
 
 export type ProviderId = 'doubao' | 'openai' | 'gemini';
 
+export type TranslationMode = 'one-to-many' | 'many-to-one';
+
 export interface LanguageItem {
   code: string;
   name: string;
   nativeName: string;
   enName: string;
   region?: string;
+}
+
+export interface LanguagePreset {
+  id: string;
+  name: string;
+  langCodes: string[];
+  createdAt: number;
+  updatedAt: number;
 }
 
 export interface UploadedImage {
@@ -135,11 +145,20 @@ export interface ModelSettings {
 export interface HistoryTask {
   id: string;
   createdAt: number;
+  mode?: TranslationMode;
   model: string;
   resolution: ResolutionTier;
   sourceThumb: string;
   sourceDataUri?: string;
   sourceName: string;
+  sourceImages?: Array<{
+    id: string;
+    name: string;
+    thumb: string;
+    dataUri: string;
+    width: number;
+    height: number;
+  }>;
   keepWords?: string;
   customPrompt?: string;
   languages: LanguageItem[];

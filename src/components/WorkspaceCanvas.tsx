@@ -15,23 +15,26 @@ import {
   SlidersHorizontal,
   Upload,
   Image as ImageIcon,
-  Languages,
   ZoomIn,
   ZoomOut,
   RotateCcw,
 } from 'lucide-react';
 import type {
+  TranslationMode,
   TranslationResultItem,
   UploadedImage,
 } from '../types';
 import { CompareSlider } from './CompareSlider';
 
 interface WorkspaceCanvasProps {
-  sourceImage: UploadedImage | null;
+  mode: TranslationMode;
+  sourceImages: UploadedImage[];
+  activeSourceImage: UploadedImage | null;
   results: TranslationResultItem[];
-  onSelectFiles: (files: FileList | File[]) => void;
+  onSelectPreviewImage: (id: string) => void;
+  onSelectFiles: (files: FileList | File[], behavior?: 'auto' | 'append') => void;
   onRetryItem: (item: TranslationResultItem) => void;
-  onRemoveSourceImage: () => void;
+  onRemoveSourceImage: (id?: string) => void;
   onTriggerUpload: () => void;
   onOpenSettings: () => void;
 }
@@ -63,14 +66,20 @@ async function triggerFileDownload(url: string, filename: string) {
 }
 
 export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
-  sourceImage,
+  mode,
+  sourceImages,
+  activeSourceImage,
   results,
+  onSelectPreviewImage,
   onSelectFiles,
   onRetryItem,
   onRemoveSourceImage,
   onTriggerUpload,
   onOpenSettings,
 }) => {
+  const sourceImage = activeSourceImage;
+  const isManyToOne = mode === 'many-to-one';
+  const [selectedSourceFilter, setSelectedSourceFilter] = useState<string>('all');
   const [selectedLangFilter, setSelectedLangFilter] = useState<string>('all');
   const [lightboxItem, setLightboxItem] = useState<TranslationResultItem | null>(null);
   const [showPromptPanel, setShowPromptPanel] = useState(false);
@@ -107,6 +116,27 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [lightboxItem]);
 
+  const uniqueSources = useMemo(() => {
+    const thumbById = new Map(sourceImages.map((s) => [s.id, s]));
+    const map = new Map<
+      string,
+      { id: string; name: string; dataUri: string; width?: number; height?: number }
+    >();
+    for (const r of results) {
+      if (!map.has(r.sourceImageId)) {
+        const src = thumbById.get(r.sourceImageId);
+        map.set(r.sourceImageId, {
+          id: r.sourceImageId,
+          name: r.sourceImageName,
+          dataUri: src?.dataUri || r.sourceDataUri,
+          width: src?.width || r.sourceWidth,
+          height: src?.height || r.sourceHeight,
+        });
+      }
+    }
+    return Array.from(map.values());
+  }, [results, sourceImages]);
+
   const uniqueLanguages = useMemo(() => {
     const map = new Map<string, TranslationResultItem['language']>();
     for (const r of results) {
@@ -117,7 +147,16 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
     return Array.from(map.values());
   }, [results]);
 
-  // Keep filter valid if project changes
+  // Keep filters valid if project changes
+  useEffect(() => {
+    if (
+      selectedSourceFilter !== 'all' &&
+      !uniqueSources.some((s) => s.id === selectedSourceFilter)
+    ) {
+      setSelectedSourceFilter('all');
+    }
+  }, [uniqueSources, selectedSourceFilter]);
+
   useEffect(() => {
     if (
       selectedLangFilter !== 'all' &&
@@ -127,10 +166,31 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
     }
   }, [uniqueLanguages, selectedLangFilter]);
 
-  const filteredResults = useMemo(() => {
-    if (selectedLangFilter === 'all') return results;
-    return results.filter((r) => r.language.code === selectedLangFilter);
-  }, [results, selectedLangFilter]);
+  const filteredResults = useMemo(
+    () =>
+      results.filter(
+        (r) =>
+          (selectedSourceFilter === 'all' || r.sourceImageId === selectedSourceFilter) &&
+          (selectedLangFilter === 'all' || r.language.code === selectedLangFilter)
+      ),
+    [results, selectedSourceFilter, selectedLangFilter]
+  );
+
+  const groupedBySource = useMemo(() => {
+    if (
+      uniqueSources.length <= 1 ||
+      selectedSourceFilter !== 'all' ||
+      selectedLangFilter !== 'all'
+    ) {
+      return null;
+    }
+    return uniqueSources
+      .map((src) => ({
+        source: src,
+        items: filteredResults.filter((r) => r.sourceImageId === src.id),
+      }))
+      .filter((g) => g.items.length > 0);
+  }, [uniqueSources, selectedSourceFilter, selectedLangFilter, filteredResults]);
 
   const successResults = useMemo(
     () => results.filter((r) => r.status === 'success' && r.outputUrl),
@@ -142,6 +202,8 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
     setZipping(true);
     try {
       const zip = new JSZip();
+      const usedPaths = new Map<string, number>();
+      const groupByLangFolder = uniqueSources.length > 1 && uniqueLanguages.length > 1;
       for (const item of successResults) {
         if (!item.outputUrl) continue;
         const resp = await fetch(item.outputUrl);
@@ -151,8 +213,15 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
         const safeBase = item.sourceImageName
           .replace(/\.[^/.]+$/, '')
           .replace(/[^\w\u4e00-\u9fa5-]+/g, '_');
-        const filename = `${safeBase}_${item.language.code}_v${item.variantIndex}_${item.resolution}.${ext}`;
-        zip.file(filename, blob);
+        let filename = `${safeBase}_${item.language.code}_v${item.variantIndex}_${item.resolution}.${ext}`;
+        let entryPath = groupByLangFolder ? `${item.language.code}/${filename}` : filename;
+        const dupCount = usedPaths.get(entryPath) || 0;
+        usedPaths.set(entryPath, dupCount + 1);
+        if (dupCount > 0) {
+          filename = `${safeBase}_${dupCount + 1}_${item.language.code}_v${item.variantIndex}_${item.resolution}.${ext}`;
+          entryPath = groupByLangFolder ? `${item.language.code}/${filename}` : filename;
+        }
+        zip.file(entryPath, blob);
       }
       const content = await zip.generateAsync({ type: 'blob' });
       const blobUrl = URL.createObjectURL(content);
@@ -176,7 +245,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
           e.preventDefault();
           setStageDragging(false);
           if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-            onSelectFiles(e.dataTransfer.files);
+            onSelectFiles(e.dataTransfer.files, 'auto');
           }
         }}
         className="relative flex-1 flex flex-col items-center p-5 sm:p-8 lg:p-10 min-w-0 lg:h-full lg:overflow-auto studio-dot-grid"
@@ -194,27 +263,23 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
         <div className="w-full max-w-xl my-auto flex flex-col items-center text-center">
           {/* Top micro tagline */}
           <div className="text-[10.5px] font-mono uppercase tracking-[0.2em] text-[#71717A] mb-5">
-            AI IMAGE TRANSLATION · HIGH-FIDELITY LAYOUT
+            AI IMAGE TRANSLATION
           </div>
 
-          {/* Centered Studio Emblem */}
-          <div
+          {/* Centered Studio Brand Icon */}
+          <img
+            src="/brand-icon.png"
+            alt="Image Translate"
             onClick={onTriggerUpload}
-            className="w-16 h-16 rounded-2xl bg-[#18181B] text-white flex items-center justify-center shadow-lg border border-black/10 cursor-pointer hover:scale-[1.03] active:scale-[0.98] transition-transform mb-6"
-            style={{
-              boxShadow:
-                '0 12px 24px -8px rgba(24, 24, 27, 0.28), 0 0 0 1px rgba(24, 24, 27, 0.08)',
-            }}
-          >
-            <Languages className="w-7 h-7" />
-          </div>
+            className="w-16 h-16 rounded-2xl object-cover cursor-pointer hover:scale-[1.03] active:scale-[0.98] transition-transform mb-6 shadow-[0_12px_24px_-8px_rgba(24,24,27,0.28)]"
+          />
 
           {/* Hero Headline & Subtitle */}
           <h2 className="text-[22px] sm:text-[25px] font-semibold tracking-tight text-[#18181B] text-balance">
             一键图片多语言本地化
           </h2>
           <p className="text-[13px] text-[#71717A] mt-2 leading-relaxed text-pretty max-w-lg">
-            拖拽图片至此、直接粘贴剪贴板图片，或点击下方按钮上传 PNG / JPG / WEBP
+            拖入或上传 1 张图片自动进入「单图模式」，多张图片自动进入「多图模式」
           </p>
 
           {/* Compact 3-Step Flow Hint */}
@@ -263,10 +328,67 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
     );
   }
 
-  // State 2: Single Uploaded Source Preview (before generation) with inline wheel zoom & pan
+  // State 2: Uploaded Source Preview (before generation) with inline wheel zoom & pan
   if (sourceImage && results.length === 0) {
     return (
-      <main className="flex-1 flex flex-col min-w-0 lg:h-full lg:overflow-hidden studio-dot-grid">
+      <main
+        onDragOver={(e) => {
+          e.preventDefault();
+          setStageDragging(true);
+        }}
+        onDragLeave={() => setStageDragging(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setStageDragging(false);
+          if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+            onSelectFiles(
+              e.dataTransfer.files,
+              isManyToOne ? 'append' : 'auto'
+            );
+          }
+        }}
+        className="relative flex-1 flex flex-col min-w-0 lg:h-full lg:overflow-hidden studio-dot-grid"
+      >
+        {stageDragging && (
+          <div className="pointer-events-none absolute inset-4 rounded-2xl border-2 border-dashed border-[#0F766E] bg-teal-50/40 z-20 flex items-center justify-center">
+            <div className="px-4 py-2 rounded-xl bg-white shadow-md border border-[#CBE3DF] text-[13px] font-semibold text-[#0F766E] inline-flex items-center gap-2">
+              <Upload className="w-4 h-4" />
+              {isManyToOne ? '松开即可追加到多图队列' : '松开即可加载图片（多图将自动切到多图模式）'}
+            </div>
+          </div>
+        )}
+        {isManyToOne && sourceImages.length > 1 && (
+          <div className="px-4 py-2 bg-[#FAFAF8] border-b border-[#EFEFEC] flex items-center gap-2 overflow-x-auto shrink-0">
+            <span className="text-[11.5px] font-medium text-[#71717A] shrink-0">
+              待翻译队列 ({sourceImages.length} 张)
+            </span>
+            {sourceImages.map((img, idx) => {
+              const active = sourceImage.id === img.id;
+              return (
+                <button
+                  key={img.id}
+                  type="button"
+                  onClick={() => onSelectPreviewImage(img.id)}
+                  title={img.name}
+                  className={`px-2 py-1 rounded-lg border text-[11.5px] inline-flex items-center gap-1.5 shrink-0 max-w-[180px] transition-colors cursor-pointer ${
+                    active
+                      ? 'border-[#0F766E] bg-white text-[#0F766E] font-semibold shadow-2xs'
+                      : 'border-[#E5E5E0] bg-white/70 hover:bg-white text-[#52524E]'
+                  }`}
+                >
+                  <img
+                    src={img.dataUri}
+                    alt={img.name}
+                    className="w-4 h-4 rounded object-cover shrink-0 border border-black/10"
+                  />
+                  <span className="truncate">
+                    {idx + 1}. {img.name}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
         <div className="min-h-11 py-1.5 px-4 bg-white border-b border-[#EFEFEC] flex flex-wrap items-center justify-between gap-2 text-[12.5px] shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             <span className="font-semibold text-[#18181B] shrink-0">待翻译原图</span>
@@ -318,7 +440,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
             </div>
             <button
               type="button"
-              onClick={onRemoveSourceImage}
+              onClick={() => onRemoveSourceImage(sourceImage.id)}
               className="px-2.5 py-1 rounded-lg border border-[#E5E5E0] bg-white hover:bg-rose-50 hover:border-rose-200 hover:text-rose-600 text-[#52524E] text-[12px] font-medium inline-flex items-center gap-1 transition-colors cursor-pointer"
             >
               <Trash2 className="w-3.5 h-3.5" />
@@ -381,293 +503,440 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
     );
   }
 
-  // State 3: Translation Results Workspace
-  return (
-    <main className="flex-1 flex flex-col min-w-0 lg:h-full lg:overflow-hidden studio-dot-grid">
-      {/* Unified Minimal Results Toolbar */}
-      <div className="min-h-11 px-4 py-1.5 bg-white border-b border-[#EFEFEC] flex flex-wrap items-center justify-between gap-2.5 shrink-0">
-        {/* Language Filter Pills */}
-        <div className="flex items-center gap-1.5 overflow-x-auto">
-          <button
-            type="button"
-            onClick={() => setSelectedLangFilter('all')}
-            className={`px-2.5 py-1 rounded-lg text-[12.5px] font-medium transition-colors shrink-0 cursor-pointer ${
-              selectedLangFilter === 'all'
-                ? 'bg-[#18181B] text-white'
-                : 'bg-[#F4F4F2] text-[#52524E] hover:text-[#18181B]'
-            }`}
-          >
-            全部 ({results.length})
-          </button>
-          {uniqueLanguages.map((lang) => {
-            const count = results.filter((r) => r.language.code === lang.code).length;
-            const active = selectedLangFilter === lang.code;
-            return (
-              <button
-                key={lang.code}
-                type="button"
-                onClick={() => setSelectedLangFilter(lang.code)}
-                className={`px-2.5 py-1 rounded-lg text-[12.5px] font-medium transition-colors shrink-0 cursor-pointer ${
-                  active
-                    ? 'bg-[#18181B] text-white'
-                    : 'bg-[#F4F4F2] text-[#52524E] hover:text-[#18181B]'
-                }`}
-              >
-                {lang.name.replace('（简体）', '')} ({count})
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Batch ZIP */}
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            disabled={successResults.length === 0 || zipping}
-            onClick={handleDownloadAllZip}
-            className="h-8 px-3 rounded-lg bg-[#0F766E] hover:bg-[#0D655E] disabled:opacity-40 text-white text-[12.5px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
-          >
-            {zipping ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+  const renderResultCard = (item: TranslationResultItem) => {
+    const safeFilename = `${item.sourceImageName.replace(/\.[^/.]+$/, '')}_${item.language.code}_${item.resolution}.png`;
+    return (
+      <div
+        key={item.id}
+        className="bg-white rounded-xl border border-[#E5E5E0] overflow-hidden flex flex-col"
+      >
+        {/* Card Header */}
+        <div className="px-3.5 py-2 border-b border-[#EFEFEC] flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            {isManyToOne && uniqueSources.length > 1 ? (
+              <>
+                <span className="text-[12.5px] font-semibold text-[#18181B] shrink-0">
+                  {item.language.name}
+                </span>
+                <span
+                  title={item.sourceImageName}
+                  className="text-[10.5px] px-1.5 py-0.5 rounded bg-[#F4F4F2] text-[#52524E] font-medium truncate max-w-[110px]"
+                >
+                  {item.sourceImageName}
+                </span>
+              </>
             ) : (
-              <Archive className="w-3.5 h-3.5" />
+              <>
+                <span className="text-[12.5px] font-semibold text-[#18181B] shrink-0">
+                  {item.language.name}
+                </span>
+                <span className="text-[11px] text-[#71717A] truncate">
+                  {item.language.nativeName}
+                </span>
+              </>
             )}
-            打包下载 ({successResults.length})
-          </button>
-        </div>
-      </div>
-
-      {/* Results Grid */}
-      <div className="flex-1 overflow-y-auto p-4 xl:p-5">
-        <div className="grid gap-4 grid-cols-1 xl:grid-cols-2 2xl:grid-cols-3">
-          {filteredResults.map((item) => {
-            const safeFilename = `${item.sourceImageName.replace(/\.[^/.]+$/, '')}_${item.language.code}_${item.resolution}.png`;
-            return (
-              <div
-                key={item.id}
-                className="bg-white rounded-xl border border-[#E5E5E0] overflow-hidden flex flex-col"
+            {item.variantIndex > 1 && (
+              <span className="text-[10.5px] font-mono px-1.5 rounded bg-[#F4F4F2] text-[#71717A] shrink-0">
+                #{item.variantIndex}
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0 text-[11px] font-mono tabular-nums text-[#71717A]">
+            {item.outputWidth && item.outputHeight ? (
+              <span
+                title={
+                  item.rawOutputWidth &&
+                  item.rawOutputHeight &&
+                  (item.rawOutputWidth !== item.outputWidth ||
+                    item.rawOutputHeight !== item.outputHeight)
+                    ? `已对齐至原图尺寸 ${item.outputWidth}×${item.outputHeight}（模型原始输出 ${item.rawOutputWidth}×${item.rawOutputHeight}）`
+                    : `输出尺寸 ${item.outputWidth}×${item.outputHeight}`
+                }
+                className="px-1.5 py-0.5 rounded bg-teal-50/80 text-[#0F766E] font-medium"
               >
-                {/* Card Header */}
-                <div className="px-3.5 py-2 border-b border-[#EFEFEC] flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span className="text-[12.5px] font-semibold text-[#18181B] shrink-0">
-                      {item.language.name}
-                    </span>
-                    <span className="text-[11px] text-[#71717A] truncate">
-                      {item.language.nativeName}
-                    </span>
-                    {item.variantIndex > 1 && (
-                      <span className="text-[10.5px] font-mono px-1.5 rounded bg-[#F4F4F2] text-[#71717A]">
-                        #{item.variantIndex}
-                      </span>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-1.5 shrink-0 text-[11px] font-mono tabular-nums text-[#71717A]">
-                    {item.outputWidth && item.outputHeight ? (
-                      <span
-                        title={
-                          item.rawOutputWidth &&
-                          item.rawOutputHeight &&
-                          (item.rawOutputWidth !== item.outputWidth ||
-                            item.rawOutputHeight !== item.outputHeight)
-                            ? `已对齐至原图尺寸 ${item.outputWidth}×${item.outputHeight}（模型原始输出 ${item.rawOutputWidth}×${item.rawOutputHeight}）`
-                            : `输出尺寸 ${item.outputWidth}×${item.outputHeight}`
-                        }
-                        className="px-1.5 py-0.2 rounded bg-teal-50/80 text-[#0F766E] font-medium"
-                      >
-                        {item.outputWidth}×{item.outputHeight}
-                      </span>
-                    ) : (
-                      <span>{item.resolution}</span>
-                    )}
-                    {item.durationMs && (
-                      <span className="inline-flex items-center gap-0.5">
-                        · <Clock className="w-3 h-3" />
-                        {(item.durationMs / 1000).toFixed(1)}s
-                      </span>
-                    )}
-                  </div>
+                {item.outputWidth}×{item.outputHeight}
+              </span>
+            ) : (
+              <span>{item.resolution}</span>
+            )}
+            {item.durationMs && (
+              <span className="inline-flex items-center gap-0.5">
+                · <Clock className="w-3 h-3" />
+                {(item.durationMs / 1000).toFixed(1)}s
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* Card Body */}
+        <div className="relative flex-1 min-h-[290px] checker-bg flex items-center justify-center overflow-hidden">
+          {(item.status === 'queued' || item.status === 'loading') && (
+            <div className="relative w-full h-full min-h-[300px] flex flex-col items-center justify-center p-6 text-center overflow-hidden">
+              <img
+                src={item.sourceDataUri}
+                alt="processing"
+                className="absolute inset-0 w-full h-full object-cover opacity-15 blur-xs"
+              />
+              <div className="relative z-10 bg-white/95 px-5 py-3.5 rounded-xl shadow-sm border border-[#E5E5E0] flex flex-col items-center gap-2">
+                <Loader2 className="w-5 h-5 text-[#0F766E] animate-spin" />
+                <div className="text-[13px] font-semibold text-[#18181B]">
+                  {item.status === 'queued'
+                    ? '排队中...'
+                    : `正在翻译为 ${item.language.name}`}
                 </div>
+              </div>
+            </div>
+          )}
 
-                {/* Card Body */}
-                <div className="relative flex-1 min-h-[290px] checker-bg flex items-center justify-center overflow-hidden">
-                  {(item.status === 'queued' || item.status === 'loading') && (
-                    <div className="relative w-full h-full min-h-[300px] flex flex-col items-center justify-center p-6 text-center overflow-hidden">
-                      <img
-                        src={item.sourceDataUri}
-                        alt="processing"
-                        className="absolute inset-0 w-full h-full object-cover opacity-15 blur-xs"
-                      />
-                      <div className="relative z-10 bg-white/95 px-5 py-3.5 rounded-xl shadow-sm border border-[#E5E5E0] flex flex-col items-center gap-2">
-                        <Loader2 className="w-5 h-5 text-[#0F766E] animate-spin" />
-                        <div className="text-[13px] font-semibold text-[#18181B]">
-                          {item.status === 'queued'
-                            ? '排队中...'
-                            : `正在翻译为 ${item.language.name}`}
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                  {item.status === 'error' &&
-                    (() => {
-                      const isModelNotOpen = Boolean(
-                        item.error &&
-                          (item.error.includes('ModelNotOpen') ||
-                            item.error.includes('has not activated the model'))
-                      );
-                      const isRateLimit = Boolean(
-                        item.error &&
-                          (item.error.includes('[429]') ||
-                            item.error.includes('频率限制') ||
-                            item.error.toLowerCase().includes('ratelimit'))
-                      );
-                      return (
-                        <div className="p-5 text-center flex flex-col items-center justify-center gap-2.5 max-w-sm">
-                          <div className="w-10 h-10 rounded-full bg-rose-50 text-rose-600 flex items-center justify-center">
-                            <AlertTriangle className="w-5 h-5" />
-                          </div>
-                          <div className="text-[13px] font-semibold text-[#18181B]">
-                            {isModelNotOpen
-                              ? '当前账号尚未开通该模型'
-                              : isRateLimit
-                                ? '触发接口频率限制 (429)'
-                                : '生成失败'}
-                          </div>
-                          <p className="text-[11.5px] text-rose-700 bg-rose-50 border border-rose-100 rounded-lg px-3 py-2 break-all leading-relaxed font-mono">
-                            {item.error || '请求失败'}
-                          </p>
-                          <div className="flex flex-wrap items-center justify-center gap-1.5 pt-1">
-                            {isModelNotOpen && (
-                              <>
-                                <a
-                                  href="https://console.volcengine.com/ark/region:ark+cn-beijing/openManagement"
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="px-2.5 py-1.5 rounded-lg bg-[#18181B] hover:bg-[#27272A] text-white text-[12px] font-medium inline-flex items-center gap-1"
-                                >
-                                  开通模型
-                                  <ExternalLink className="w-3 h-3" />
-                                </a>
-                                <button
-                                  type="button"
-                                  onClick={onOpenSettings}
-                                  className="px-2.5 py-1.5 rounded-lg border border-[#E5E5E0] bg-white hover:bg-[#F4F4F2] text-[#18181B] text-[12px] font-medium inline-flex items-center gap-1 cursor-pointer"
-                                >
-                                  <SlidersHorizontal className="w-3 h-3" />
-                                  切换
-                                </button>
-                              </>
-                            )}
-                            {isRateLimit && (
-                              <button
-                                type="button"
-                                onClick={onOpenSettings}
-                                className="px-2.5 py-1.5 rounded-lg border border-[#E5E5E0] bg-white hover:bg-[#F4F4F2] text-[#18181B] text-[12px] font-medium inline-flex items-center gap-1 cursor-pointer"
-                              >
-                                <SlidersHorizontal className="w-3 h-3" />
-                                调整并发
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => onRetryItem(item)}
-                              className="px-3 py-1.5 rounded-lg bg-[#0F766E] hover:bg-[#0D655E] text-white text-[12px] font-medium inline-flex items-center gap-1 cursor-pointer"
-                            >
-                              <RefreshCw className="w-3 h-3" />
-                              重试
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })()}
-
-                  {item.status === 'success' && item.outputUrl && (
-                    <div className="relative w-full h-[350px] group flex items-center justify-center p-2">
-                      <img
-                        src={item.outputUrl}
-                        alt={item.language.name}
-                        onClick={() => {
-                          setShowPromptPanel(false);
-                          setLightboxItem(item);
-                        }}
-                        className="max-h-full max-w-full object-contain rounded-lg cursor-zoom-in"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setShowPromptPanel(false);
-                          setLightboxItem(item);
-                        }}
-                        className="absolute bottom-3 right-3 px-2.5 py-1 rounded-lg bg-[#18181B]/80 hover:bg-[#18181B] text-white text-[11.5px] font-medium inline-flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
-                      >
-                        <Maximize2 className="w-3 h-3" />
-                        滑块对比
-                      </button>
-                    </div>
-                  )}
-                </div>
-
-                {/* Card Footer */}
-                <div className="px-3.5 py-2 border-t border-[#EFEFEC] bg-white flex items-center justify-between gap-2">
-                  <span className="text-[11.5px] text-[#71717A] truncate max-w-[130px]">
-                    {item.sourceImageName}
-                  </span>
-                  <div className="flex items-center gap-1">
-                    {item.status === 'success' && (
+          {item.status === 'error' &&
+            (() => {
+              const isModelNotOpen = Boolean(
+                item.error &&
+                  (item.error.includes('ModelNotOpen') ||
+                    item.error.includes('has not activated the model'))
+              );
+              const isRateLimit = Boolean(
+                item.error &&
+                  (item.error.includes('[429]') ||
+                    item.error.includes('频率限制') ||
+                    item.error.toLowerCase().includes('ratelimit'))
+              );
+              return (
+                <div className="p-5 text-center flex flex-col items-center justify-center gap-2.5 max-w-sm">
+                  <div className="w-10 h-10 rounded-full bg-rose-50 text-rose-600 flex items-center justify-center">
+                    <AlertTriangle className="w-5 h-5" />
+                  </div>
+                  <div className="text-[13px] font-semibold text-[#18181B]">
+                    {isModelNotOpen
+                      ? '当前账号尚未开通该模型'
+                      : isRateLimit
+                        ? '触发接口频率限制 (429)'
+                        : '生成失败'}
+                  </div>
+                  <p className="text-[11.5px] text-rose-700 bg-rose-50 border border-rose-100 rounded-lg px-3 py-2 break-all leading-relaxed font-mono">
+                    {item.error || '请求失败'}
+                  </p>
+                  <div className="flex flex-wrap items-center justify-center gap-1.5 pt-1">
+                    {isModelNotOpen && (
                       <>
+                        <a
+                          href="https://console.volcengine.com/ark/region:ark+cn-beijing/openManagement"
+                          target="_blank"
+                          rel="noreferrer"
+                          className="px-2.5 py-1.5 rounded-lg bg-[#18181B] hover:bg-[#27272A] text-white text-[12px] font-medium inline-flex items-center gap-1"
+                        >
+                          开通模型
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
                         <button
                           type="button"
-                          onClick={() => onRetryItem(item)}
-                          title="重新生成"
-                          className="p-1.5 rounded-md hover:bg-[#F4F4F2] text-[#71717A] hover:text-[#18181B] transition-colors cursor-pointer"
+                          onClick={onOpenSettings}
+                          className="px-2.5 py-1.5 rounded-lg border border-[#E5E5E0] bg-white hover:bg-[#F4F4F2] text-[#18181B] text-[12px] font-medium inline-flex items-center gap-1 cursor-pointer"
                         >
-                          <RefreshCw className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setShowPromptPanel(false);
-                            setLightboxItem(item);
-                          }}
-                          className="px-2.5 py-1 rounded-md bg-[#F4F4F2] hover:bg-[#E7E7E2] text-[#27272A] text-[11.5px] font-medium cursor-pointer"
-                        >
-                          对比
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            item.outputUrl &&
-                            triggerFileDownload(item.outputUrl, safeFilename)
-                          }
-                          className="px-2.5 py-1 rounded-md bg-[#18181B] hover:bg-[#27272A] text-white text-[11.5px] font-medium inline-flex items-center gap-1 cursor-pointer"
-                        >
-                          <Download className="w-3 h-3" />
-                          下载
+                          <SlidersHorizontal className="w-3 h-3" />
+                          切换
                         </button>
                       </>
                     )}
+                    {isRateLimit && (
+                      <button
+                        type="button"
+                        onClick={onOpenSettings}
+                        className="px-2.5 py-1.5 rounded-lg border border-[#E5E5E0] bg-white hover:bg-[#F4F4F2] text-[#18181B] text-[12px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <SlidersHorizontal className="w-3 h-3" />
+                        调整并发
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onRetryItem(item)}
+                      className="px-3 py-1.5 rounded-lg bg-[#0F766E] hover:bg-[#0D655E] text-white text-[12px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <RefreshCw className="w-3 h-3" />
+                      重试
+                    </button>
                   </div>
                 </div>
-              </div>
-            );
-          })}
+              );
+            })()}
+
+          {item.status === 'success' && item.outputUrl && (
+            <div className="relative w-full h-[350px] group flex items-center justify-center p-2">
+              <img
+                src={item.outputUrl}
+                alt={item.language.name}
+                onClick={() => {
+                  setShowPromptPanel(false);
+                  setLightboxItem(item);
+                }}
+                className="max-h-full max-w-full object-contain rounded-lg cursor-zoom-in"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  setShowPromptPanel(false);
+                  setLightboxItem(item);
+                }}
+                className="absolute bottom-3 right-3 px-2.5 py-1 rounded-lg bg-[#18181B]/80 hover:bg-[#18181B] text-white text-[11.5px] font-medium inline-flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
+              >
+                <Maximize2 className="w-3 h-3" />
+                滑块对比
+              </button>
+            </div>
+          )}
         </div>
+
+        {/* Card Footer */}
+        <div className="px-3.5 py-2 border-t border-[#EFEFEC] bg-white flex items-center justify-between gap-2">
+          <span
+            title={item.sourceImageName}
+            className="text-[11.5px] text-[#71717A] truncate max-w-[130px]"
+          >
+            {item.sourceImageName}
+          </span>
+          <div className="flex items-center gap-1">
+            {item.status === 'success' && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onRetryItem(item)}
+                  title="重新生成"
+                  className="p-1.5 rounded-md hover:bg-[#F4F4F2] text-[#71717A] hover:text-[#18181B] transition-colors cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowPromptPanel(false);
+                    setLightboxItem(item);
+                  }}
+                  className="px-2.5 py-1 rounded-md bg-[#F4F4F2] hover:bg-[#E7E7E2] text-[#27272A] text-[11.5px] font-medium cursor-pointer"
+                >
+                  对比
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    item.outputUrl &&
+                    triggerFileDownload(item.outputUrl, safeFilename)
+                  }
+                  className="px-2.5 py-1 rounded-md bg-[#18181B] hover:bg-[#27272A] text-white text-[11.5px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Download className="w-3 h-3" />
+                  下载
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  // State 3: Translation Results Workspace
+  return (
+    <main
+      onDragOver={(e) => {
+        e.preventDefault();
+        setStageDragging(true);
+      }}
+      onDragLeave={() => setStageDragging(false)}
+      onDrop={(e) => {
+        e.preventDefault();
+        setStageDragging(false);
+        if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+          onSelectFiles(e.dataTransfer.files, 'auto');
+        }
+      }}
+      className="relative flex-1 flex flex-col min-w-0 lg:h-full lg:overflow-hidden studio-dot-grid"
+    >
+      {stageDragging && (
+        <div className="pointer-events-none absolute inset-4 rounded-2xl border-2 border-dashed border-[#0F766E] bg-teal-50/40 z-20 flex items-center justify-center">
+          <div className="px-4 py-2 rounded-xl bg-white shadow-md border border-[#CBE3DF] text-[13px] font-semibold text-[#0F766E] inline-flex items-center gap-2">
+            <Upload className="w-4 h-4" />
+            松开即可载入新任务（1张=单图模式，多张=多图模式）
+          </div>
+        </div>
+      )}
+      {/* Unified Minimal Results Toolbar (Dual Source + Language Filters) */}
+      <div className="bg-white border-b border-[#EFEFEC] shrink-0">
+        {uniqueSources.length > 1 && (
+          <div className="px-4 py-1.5 border-b border-[#F4F4F2] flex items-center gap-1.5 overflow-x-auto bg-[#FAFAF8]">
+            <span className="text-[11px] font-medium text-[#71717A] shrink-0 pr-1">
+              原图
+            </span>
+            <button
+              type="button"
+              onClick={() => setSelectedSourceFilter('all')}
+              className={`px-2 py-1 rounded-lg text-[11.5px] font-medium transition-colors shrink-0 cursor-pointer ${
+                selectedSourceFilter === 'all'
+                  ? 'bg-[#0F766E] text-white'
+                  : 'bg-white border border-[#E5E5E0] text-[#52524E] hover:text-[#18181B]'
+              }`}
+            >
+              全部原图 ({uniqueSources.length})
+            </button>
+            {uniqueSources.map((src, idx) => {
+              const count = results.filter(
+                (r) =>
+                  r.sourceImageId === src.id &&
+                  (selectedLangFilter === 'all' || r.language.code === selectedLangFilter)
+              ).length;
+              const active = selectedSourceFilter === src.id;
+              return (
+                <button
+                  key={src.id}
+                  type="button"
+                  onClick={() => setSelectedSourceFilter(src.id)}
+                  title={src.name}
+                  className={`px-2 py-1 rounded-lg text-[11.5px] font-medium transition-colors shrink-0 inline-flex items-center gap-1.5 max-w-[190px] cursor-pointer ${
+                    active
+                      ? 'bg-[#0F766E] text-white'
+                      : 'bg-white border border-[#E5E5E0] text-[#52524E] hover:text-[#18181B]'
+                  }`}
+                >
+                  {src.dataUri && (
+                    <img
+                      src={src.dataUri}
+                      alt={src.name}
+                      className="w-3.5 h-3.5 rounded object-cover shrink-0"
+                    />
+                  )}
+                  <span className="truncate">
+                    {idx + 1}. {src.name}
+                  </span>
+                  <span className="opacity-75 font-mono text-[10.5px] shrink-0">
+                    ({count})
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        <div className="min-h-11 px-4 py-1.5 flex flex-wrap items-center justify-between gap-2.5">
+          {/* Language Filter Pills */}
+          <div className="flex items-center gap-1.5 overflow-x-auto">
+            <button
+              type="button"
+              onClick={() => setSelectedLangFilter('all')}
+              className={`px-2.5 py-1 rounded-lg text-[12.5px] font-medium transition-colors shrink-0 cursor-pointer ${
+                selectedLangFilter === 'all'
+                  ? 'bg-[#18181B] text-white'
+                  : 'bg-[#F4F4F2] text-[#52524E] hover:text-[#18181B]'
+              }`}
+            >
+              全部{uniqueSources.length > 1 ? '语种' : ''} (
+              {
+                results.filter(
+                  (r) => selectedSourceFilter === 'all' || r.sourceImageId === selectedSourceFilter
+                ).length
+              }
+              )
+            </button>
+            {uniqueLanguages.map((lang) => {
+              const count = results.filter(
+                (r) =>
+                  r.language.code === lang.code &&
+                  (selectedSourceFilter === 'all' || r.sourceImageId === selectedSourceFilter)
+              ).length;
+              const active = selectedLangFilter === lang.code;
+              return (
+                <button
+                  key={lang.code}
+                  type="button"
+                  onClick={() => setSelectedLangFilter(lang.code)}
+                  className={`px-2.5 py-1 rounded-lg text-[12.5px] font-medium transition-colors shrink-0 cursor-pointer ${
+                    active
+                      ? 'bg-[#18181B] text-white'
+                      : 'bg-[#F4F4F2] text-[#52524E] hover:text-[#18181B]'
+                  }`}
+                >
+                  {lang.name.replace('（简体）', '')} ({count})
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Batch ZIP */}
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={successResults.length === 0 || zipping}
+              onClick={handleDownloadAllZip}
+              title={
+                uniqueSources.length > 1 && uniqueLanguages.length > 1
+                  ? '按语种分文件夹打包全部成功结果'
+                  : '打包下载全部成功结果'
+              }
+              className="h-8 px-3 rounded-lg bg-[#0F766E] hover:bg-[#0D655E] disabled:opacity-40 text-white text-[12.5px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              {zipping ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Archive className="w-3.5 h-3.5" />
+              )}
+              打包下载 ({successResults.length})
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Results Grid (grouped by source image when viewing all sources & all languages in multi-image mode) */}
+      <div className="flex-1 overflow-y-auto p-4 xl:p-5 space-y-6">
+        {groupedBySource ? (
+          groupedBySource.map((group, gIdx) => (
+            <section key={group.source.id} className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2 px-1">
+                <div className="flex items-center gap-2 min-w-0">
+                  {group.source.dataUri && (
+                    <img
+                      src={group.source.dataUri}
+                      alt={group.source.name}
+                      className="w-6 h-6 rounded-md object-cover border border-[#E5E5E0] bg-white shrink-0"
+                    />
+                  )}
+                  <span className="text-[13px] font-semibold text-[#18181B] truncate">
+                    {gIdx + 1}. {group.source.name}
+                  </span>
+                  {group.source.width && group.source.height ? (
+                    <span className="text-[11px] font-mono text-[#71717A] shrink-0">
+                      {group.source.width}×{group.source.height}
+                    </span>
+                  ) : null}
+                </div>
+                <span className="text-[11.5px] font-mono text-[#71717A] shrink-0">
+                  {group.items.filter((i) => i.status === 'success').length}/{group.items.length} 张
+                </span>
+              </div>
+              <div className="grid gap-4 grid-cols-1 xl:grid-cols-2 2xl:grid-cols-3">
+                {group.items.map(renderResultCard)}
+              </div>
+            </section>
+          ))
+        ) : (
+          <div className="grid gap-4 grid-cols-1 xl:grid-cols-2 2xl:grid-cols-3">
+            {filteredResults.map(renderResultCard)}
+          </div>
+        )}
       </div>
 
       {/* Lightbox Modal with Zoomable Interactive Compare Slider */}
       {lightboxItem && lightboxItem.outputUrl && (
         <div
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-[2px] flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-[#18181B]/75 backdrop-blur-[2px] flex items-center justify-center p-4"
           onClick={() => setLightboxItem(null)}
         >
           <div
-            className="bg-white rounded-2xl shadow-2xl w-[94vw] max-w-6xl h-[90vh] flex flex-col overflow-hidden border border-[#E5E5E0]"
+            className="studio-modal-enter bg-white rounded-2xl shadow-2xl w-[94vw] max-w-6xl h-[90vh] flex flex-col overflow-hidden border border-[#E2E2DC]"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="px-5 py-3 border-b border-[#EFEFEC] flex items-center justify-between shrink-0">
               <div className="flex items-center gap-2.5 min-w-0">
                 <span className="text-[13.5px] font-semibold text-[#18181B] shrink-0">
+                  {isManyToOne ? `${lightboxItem.sourceImageName} · ` : ''}
                   {lightboxItem.language.name} ({lightboxItem.language.nativeName})
                 </span>
                 <span className="text-[12px] font-mono tabular-nums text-[#71717A] truncate">

@@ -7,25 +7,47 @@ import {
   RotateCcw,
   Upload,
   RefreshCw,
+  Pencil,
+  Plus,
+  ZoomIn,
 } from 'lucide-react';
-import type { ResolutionTier, UploadedImage } from '../types';
+import type {
+  LanguagePreset,
+  ResolutionTier,
+  TranslationMode,
+  UploadedImage,
+} from '../types';
 import type { SizeFitMode } from '../utils/imageResize';
 import {
   PRIMARY_LANGUAGES,
   MORE_LANGUAGES,
   MAX_SELECTED_LANGUAGES,
+  findLanguageByCode,
 } from '../data/languages';
+import { areLangCodeSetsEqual } from '../utils/languagePresets';
 
 interface ControlPanelProps {
   fileInputRef: React.RefObject<HTMLInputElement | null>;
-  sourceImage: UploadedImage | null;
-  onSelectFiles: (files: FileList | File[]) => void;
-  onRemoveImage: () => void;
+  mode: TranslationMode;
+  onModeChange: (mode: TranslationMode) => void;
+  sourceImages: UploadedImage[];
+  activeSourceImage: UploadedImage | null;
+  hasResults: boolean;
+  onSelectPreviewImage: (id: string) => void;
+  onInspectSourceImage: (image: UploadedImage) => void;
+  onSelectFiles: (files: FileList | File[], behavior?: 'auto' | 'append') => void;
+  onRemoveImage: (id?: string) => void;
+  onClearImages: () => void;
   selectedLangCodes: string[];
   generatedLangCodes: string[];
   onToggleLanguage: (code: string) => void;
   onClearLanguages: () => void;
   onOpenMoreLanguages: () => void;
+  languagePresets: LanguagePreset[];
+  onApplyLanguagePreset: (preset: LanguagePreset) => void;
+  onOpenCreateLanguagePreset: (prefillCurrent: boolean) => void;
+  onOpenEditLanguagePreset: (preset: LanguagePreset) => void;
+  onOpenManageLanguagePresets: () => void;
   resolution: ResolutionTier;
   supportedResolutions: ResolutionTier[];
   onResolutionChange: (res: ResolutionTier) => void;
@@ -47,14 +69,26 @@ interface ControlPanelProps {
 
 export const ControlPanel: React.FC<ControlPanelProps> = ({
   fileInputRef,
-  sourceImage,
+  mode,
+  onModeChange,
+  sourceImages,
+  activeSourceImage,
+  hasResults,
+  onSelectPreviewImage,
+  onInspectSourceImage,
   onSelectFiles,
   onRemoveImage,
+  onClearImages,
   selectedLangCodes,
   generatedLangCodes,
   onToggleLanguage,
   onClearLanguages,
   onOpenMoreLanguages,
+  languagePresets,
+  onApplyLanguagePreset,
+  onOpenCreateLanguagePreset,
+  onOpenEditLanguagePreset,
+  onOpenManageLanguagePresets,
   resolution,
   supportedResolutions,
   onResolutionChange,
@@ -86,16 +120,28 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
     [selectedLangCodes, generatedLangCodes]
   );
 
-  const totalGenerateCount = sourceImage
-    ? selectedLangCodes.length * countPerPair
-    : 0;
+  const isManyToOne = mode === 'many-to-one';
+  const sourceImage = activeSourceImage;
+  const totalGenerateCount =
+    sourceImages.length > 0 && selectedLangCodes.length > 0
+      ? (isManyToOne ? sourceImages.length : 1) * selectedLangCodes.length * countPerPair
+      : 0;
   const reachedMaxLang = selectedLangCodes.length >= MAX_SELECTED_LANGUAGES;
+  const hasMatchingPreset = useMemo(
+    () =>
+      selectedLangCodes.length > 0 &&
+      languagePresets.some((p) => areLangCodeSetsEqual(p.langCodes, selectedLangCodes)),
+    [languagePresets, selectedLangCodes]
+  );
 
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
     setIsDragging(false);
     if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-      onSelectFiles(e.dataTransfer.files);
+      onSelectFiles(
+        e.dataTransfer.files,
+        isManyToOne && sourceImages.length > 0 ? 'append' : 'auto'
+      );
     }
   };
 
@@ -104,11 +150,15 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
       <input
         ref={fileInputRef}
         type="file"
-        accept="image/*"
+        multiple
+        accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"
         className="hidden"
         onChange={(e) => {
           if (e.target.files && e.target.files.length > 0) {
-            onSelectFiles(e.target.files);
+            onSelectFiles(
+              e.target.files,
+              isManyToOne && sourceImages.length > 0 ? 'append' : 'auto'
+            );
             e.target.value = '';
           }
         }}
@@ -130,21 +180,81 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
       </div>
 
       <div className="lg:flex-1 lg:overflow-y-auto px-4 py-4 space-y-5">
-        {/* 1. Single Source Image Card */}
+        {/* Mode Switcher: Single Image vs Multi-Image */}
+        <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#F4F4F2] border border-[#EAEAE5]">
+          <button
+            type="button"
+            disabled={isGenerating}
+            onClick={() => onModeChange('one-to-many')}
+            className={`py-1.5 px-2 rounded-lg text-[12px] font-medium transition-all cursor-pointer disabled:cursor-not-allowed ${
+              !isManyToOne
+                ? 'bg-white text-[#18181B] shadow-2xs font-semibold'
+                : 'text-[#71717A] hover:text-[#18181B]'
+            }`}
+          >
+            单图模式
+          </button>
+          <button
+            type="button"
+            disabled={isGenerating}
+            onClick={() => onModeChange('many-to-one')}
+            className={`py-1.5 px-2 rounded-lg text-[12px] font-medium transition-all cursor-pointer disabled:cursor-not-allowed ${
+              isManyToOne
+                ? 'bg-white text-[#18181B] shadow-2xs font-semibold'
+                : 'text-[#71717A] hover:text-[#18181B]'
+            }`}
+          >
+            多图模式
+          </button>
+        </div>
+
+        {/* 1. Source Image Card / Batch List */}
         <section>
           <div className="flex items-center justify-between mb-2">
-            <span className="text-[12px] font-semibold uppercase tracking-wider text-[#71717A]">
-              源图片
-            </span>
-            {sourceImage && (
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="text-[12px] text-[#0F766E] hover:underline font-medium inline-flex items-center gap-1 cursor-pointer"
-              >
-                <RefreshCw className="w-3 h-3" />
-                更换图片
-              </button>
+            <div className="flex items-center gap-1.5">
+              <span className="text-[12px] font-semibold uppercase tracking-wider text-[#71717A]">
+                源图片
+              </span>
+              {isManyToOne && sourceImages.length > 0 && (
+                <span className="text-[11px] font-mono tabular-nums px-1.5 py-0.5 rounded bg-[#F4F4F2] text-[#52524E]">
+                  {sourceImages.length}
+                </span>
+              )}
+            </div>
+            {sourceImages.length > 0 && (
+              isManyToOne ? (
+                <div className="flex items-center gap-2.5 text-[12px]">
+                  <button
+                    type="button"
+                    disabled={isGenerating}
+                    onClick={() => fileInputRef.current?.click()}
+                    className="text-[#0F766E] hover:underline font-medium inline-flex items-center gap-0.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    <Plus className="w-3 h-3" />
+                    添加图片
+                  </button>
+                  {sourceImages.length > 1 && (
+                    <button
+                      type="button"
+                      disabled={isGenerating}
+                      onClick={onClearImages}
+                      className="text-[#71717A] hover:text-rose-600 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                    >
+                      清空
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  disabled={isGenerating}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="text-[12px] text-[#0F766E] hover:underline font-medium inline-flex items-center gap-1 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  <RefreshCw className="w-3 h-3" />
+                  更换图片
+                </button>
+              )
             )}
           </div>
 
@@ -161,26 +271,41 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                 : 'border-[#E5E5E0] bg-[#FAFAF8]'
             }`}
           >
-            {!sourceImage ? (
+            {sourceImages.length === 0 ? (
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
                 className="w-full py-3.5 px-3 flex items-center justify-center gap-2 text-[13px] font-medium text-[#3F3F46] hover:text-[#18181B] cursor-pointer"
               >
                 <Upload className="w-4 h-4 text-[#71717A]" />
-                <span>选择 / 拖拽图片</span>
+                <span>{isManyToOne ? '选择 / 拖拽多张图片' : '选择 / 拖拽图片'}</span>
               </button>
-            ) : (
-              <div className="p-2.5 flex items-center gap-3">
-                <div className="w-12 h-12 rounded-lg overflow-hidden border border-[#E5E5E0] bg-white shrink-0">
+            ) : !isManyToOne && sourceImage ? (
+              <div
+                onClick={() => onInspectSourceImage(sourceImage)}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    onInspectSourceImage(sourceImage);
+                  }
+                }}
+                title="点击放大查看原图详情"
+                className="group p-2.5 flex items-center gap-3 rounded-xl hover:bg-white/80 transition-colors cursor-pointer"
+              >
+                <div className="relative w-12 h-12 rounded-lg overflow-hidden border border-[#E5E5E0] bg-white shrink-0">
                   <img
                     src={sourceImage.dataUri}
                     alt={sourceImage.name}
                     className="w-full h-full object-cover"
                   />
+                  <span className="absolute inset-0 bg-black/35 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white">
+                    <ZoomIn className="w-4 h-4" />
+                  </span>
                 </div>
                 <div className="min-w-0 flex-1">
-                  <div className="text-[12.5px] font-medium text-[#18181B] truncate">
+                  <div className="text-[12.5px] font-medium text-[#18181B] truncate group-hover:text-[#0F766E] transition-colors">
                     {sourceImage.name}
                   </div>
                   <div className="text-[11px] font-mono text-[#71717A] mt-0.5">
@@ -189,12 +314,108 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                 </div>
                 <button
                   type="button"
-                  onClick={onRemoveImage}
+                  disabled={isGenerating}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onRemoveImage(sourceImage.id);
+                  }}
                   title="移除图片"
-                  className="w-7 h-7 rounded-lg hover:bg-[#EFEFEC] text-[#71717A] hover:text-rose-600 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                  className="w-7 h-7 rounded-lg hover:bg-[#EFEFEC] text-[#71717A] hover:text-rose-600 flex items-center justify-center shrink-0 transition-colors cursor-pointer disabled:opacity-40"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
+              </div>
+            ) : (
+              <div className="p-1.5 space-y-1 max-h-[200px] overflow-y-auto">
+                {sourceImages.map((img, idx) => {
+                  const isFocused = !hasResults && activeSourceImage?.id === img.id;
+                  return (
+                    <div
+                      key={img.id}
+                      onClick={() =>
+                        hasResults
+                          ? onInspectSourceImage(img)
+                          : onSelectPreviewImage(img.id)
+                      }
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          if (hasResults) {
+                            onInspectSourceImage(img);
+                          } else {
+                            onSelectPreviewImage(img.id);
+                          }
+                        }
+                      }}
+                      title={
+                        hasResults
+                          ? `点击放大查看原图「${img.name}」`
+                          : `点击在工作区预览「${img.name}」`
+                      }
+                      className={`group p-1.5 rounded-lg border flex items-center gap-2.5 transition-colors cursor-pointer ${
+                        isFocused
+                          ? 'border-[#0F766E] bg-white shadow-2xs'
+                          : 'border-transparent hover:bg-white hover:border-[#E5E5E0]'
+                      }`}
+                    >
+                      <div
+                        onClick={(e) => {
+                          if (!hasResults) {
+                            e.stopPropagation();
+                            onInspectSourceImage(img);
+                          }
+                        }}
+                        title="放大查看原图详情"
+                        className="relative w-10 h-10 rounded-md overflow-hidden border border-[#E5E5E0] bg-white shrink-0"
+                      >
+                        <img
+                          src={img.dataUri}
+                          alt={img.name}
+                          className="w-full h-full object-cover"
+                        />
+                        <span className="absolute inset-0 bg-black/35 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white">
+                          <ZoomIn className="w-3.5 h-3.5" />
+                        </span>
+                        <span className="absolute bottom-0.5 left-0.5 px-1 rounded bg-black/65 text-white text-[9.5px] font-mono leading-3.5">
+                          {idx + 1}
+                        </span>
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[12px] font-medium text-[#18181B] truncate group-hover:text-[#0F766E] transition-colors">
+                          {img.name}
+                        </div>
+                        <div className="text-[10.5px] font-mono text-[#71717A] mt-0.5">
+                          {img.width} × {img.height}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onInspectSourceImage(img);
+                        }}
+                        title="放大查看原图"
+                        className="w-6 h-6 rounded-md hover:bg-[#EFEFEC] text-[#A1A1AA] hover:text-[#0F766E] flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                      >
+                        <ZoomIn className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isGenerating}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onRemoveImage(img.id);
+                        }}
+                        title="移除此图片"
+                        className="w-6 h-6 rounded-md hover:bg-rose-50 text-[#A1A1AA] hover:text-rose-600 flex items-center justify-center shrink-0 transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>
@@ -231,6 +452,102 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                 </button>
               )}
             </div>
+          </div>
+
+          {/* Language Presets Strip */}
+          <div className="mb-2.5 rounded-xl border border-[#EAEAE5] bg-[#FAFAF8] p-2">
+            <div className="flex items-center justify-between gap-2 mb-1.5">
+              <span className="text-[11px] font-medium text-[#71717A]">
+                快捷预设
+              </span>
+              <div className="flex items-center gap-2 text-[11px]">
+                {selectedLangCodes.length > 0 && !hasMatchingPreset ? (
+                  <button
+                    type="button"
+                    onClick={() => onOpenCreateLanguagePreset(true)}
+                    className="text-[#0F766E] hover:underline font-medium inline-flex items-center gap-0.5 cursor-pointer"
+                  >
+                    <Plus className="w-3 h-3" />
+                    存为预设
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => onOpenCreateLanguagePreset(false)}
+                    className="text-[#52524E] hover:text-[#18181B] font-medium inline-flex items-center gap-0.5 cursor-pointer"
+                  >
+                    <Plus className="w-3 h-3" />
+                    新建
+                  </button>
+                )}
+                {languagePresets.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={onOpenManageLanguagePresets}
+                    className="text-[#71717A] hover:text-[#18181B] cursor-pointer"
+                  >
+                    管理
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {languagePresets.length === 0 ? (
+              <div className="text-[11px] text-[#A1A1AA] leading-snug py-0.5">
+                暂无预设，勾选语种后可点「存为预设」或「新建」
+              </div>
+            ) : (
+              <div className="flex flex-wrap gap-1.5">
+                {languagePresets.map((preset) => {
+                  const active =
+                    selectedLangCodes.length > 0 &&
+                    areLangCodeSetsEqual(preset.langCodes, selectedLangCodes);
+                  const langNamesTitle = preset.langCodes
+                    .map((c) => findLanguageByCode(c)?.name.replace('（简体）', '') || c)
+                    .join('、');
+                  return (
+                    <div
+                      key={preset.id}
+                      className={`group inline-flex items-center rounded-lg border text-[12px] transition-all overflow-hidden ${
+                        active
+                          ? 'border-[#0F766E] bg-teal-50/85 text-[#0F766E]'
+                          : 'border-[#E5E5E0] bg-white hover:border-[#A1A1AA] text-[#27272A]'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => onApplyLanguagePreset(preset)}
+                        title={`点击选中：${langNamesTitle}`}
+                        className="pl-2 pr-1.5 py-1 inline-flex items-center gap-1 cursor-pointer max-w-[190px]"
+                      >
+                        <span className={`truncate ${active ? 'font-semibold' : 'font-medium'}`}>
+                          {preset.name}
+                        </span>
+                        <span
+                          className={`text-[10.5px] font-mono tabular-nums shrink-0 ${
+                            active ? 'text-[#0F766E]/80' : 'text-[#A1A1AA]'
+                          }`}
+                        >
+                          {preset.langCodes.length}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onOpenEditLanguagePreset(preset)}
+                        title={`编辑或删除预设「${preset.name}」`}
+                        className={`pr-1.5 pl-1 py-1.5 border-l transition-colors cursor-pointer ${
+                          active
+                            ? 'border-[#0F766E]/20 text-[#0F766E]/75 hover:text-[#0F766E]'
+                            : 'border-[#EFEFEC] text-[#A1A1AA] hover:text-[#18181B]'
+                        }`}
+                      >
+                        <Pencil className="w-2.5 h-2.5" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           <div className="flex flex-wrap gap-1.5">
@@ -374,7 +691,11 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                   与原图同尺寸输出
                 </div>
                 <div className="text-[11px] font-mono tabular-nums text-[#71717A] mt-0.5 truncate">
-                  {sourceImage && sourceImage.width > 0 && sourceImage.height > 0
+                  {isManyToOne && sourceImages.length > 1
+                    ? matchSourceSize
+                      ? `各图分别精确锁定自身原尺寸`
+                      : `保留各自生成尺寸`
+                    : sourceImage && sourceImage.width > 0 && sourceImage.height > 0
                     ? matchSourceSize
                       ? `精确锁定 ${sourceImage.width} × ${sourceImage.height} px`
                       : `原图 ${sourceImage.width} × ${sourceImage.height} px`
@@ -436,8 +757,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
             )}
 
             {matchSourceSize &&
-              sourceImage &&
-              Math.max(sourceImage.width, sourceImage.height) >= 1800 &&
+              sourceImages.some((img) => Math.max(img.width, img.height) >= 1800) &&
               resolution === '1K' &&
               supportedResolutions.includes('2K') && (
                 <div className="pt-1.5 border-t border-[#EAEAE5] flex items-center justify-between gap-2 text-[11px] text-amber-800">
@@ -502,41 +822,50 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
       </div>
 
       {/* Sticky Bottom Action Bar */}
-      <div className="p-3.5 border-t border-[#E5E5E0] bg-white shrink-0 flex items-center gap-2">
-        {sourceImage && (
+      <div className="p-3.5 border-t border-[#E5E5E0] bg-white shrink-0 space-y-2">
+        {totalGenerateCount >= 20 && (
+          <div className="px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200/80 text-[11px] text-amber-800 leading-snug">
+            本批共 {totalGenerateCount} 张，若超出浏览器本地存储上限将自动清理最早的历史记录，建议生成后及时打包下载。
+          </div>
+        )}
+        <div className="flex items-center gap-2">
+          {sourceImages.length > 0 && (
+            <button
+              type="button"
+              disabled={isGenerating}
+              onClick={onNewTask}
+              title="清空当前任务"
+              className="h-10 w-10 rounded-xl border border-[#E5E5E0] hover:bg-[#F4F4F2] text-[#52524E] flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-40"
+            >
+              <RotateCcw className="w-4 h-4" />
+            </button>
+          )}
           <button
             type="button"
             disabled={isGenerating}
-            onClick={onNewTask}
-            title="清空当前任务"
-            className="h-10 w-10 rounded-xl border border-[#E5E5E0] hover:bg-[#F4F4F2] text-[#52524E] flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-40"
+            onClick={onGenerate}
+            className="flex-1 h-10 rounded-xl btn-studio-primary font-semibold text-[13.5px] flex items-center justify-center gap-2 cursor-pointer"
           >
-            <RotateCcw className="w-4 h-4" />
+            {isGenerating ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" />
+                <span>{progressText || '翻译生成中...'}</span>
+              </>
+            ) : (
+              <>
+                <span>开始翻译</span>
+                {totalGenerateCount > 0 && (
+                  <span className="text-[12px] font-mono px-1.5 py-0.5 rounded bg-white/15">
+                    {isManyToOne && sourceImages.length > 1
+                      ? `${sourceImages.length}图×${selectedLangCodes.length}语 · ${totalGenerateCount}张`
+                      : `${totalGenerateCount} 张`}
+                  </span>
+                )}
+                <ArrowRight className="w-4 h-4 opacity-80" />
+              </>
+            )}
           </button>
-        )}
-        <button
-          type="button"
-          disabled={isGenerating}
-          onClick={onGenerate}
-          className="flex-1 h-10 rounded-xl btn-studio-primary font-semibold text-[13.5px] flex items-center justify-center gap-2 cursor-pointer"
-        >
-          {isGenerating ? (
-            <>
-              <Loader2 className="w-4 h-4 animate-spin" />
-              <span>{progressText || '翻译生成中...'}</span>
-            </>
-          ) : (
-            <>
-              <span>开始翻译</span>
-              {totalGenerateCount > 0 && (
-                <span className="text-[12px] font-mono px-1.5 py-0.5 rounded bg-white/15">
-                  {totalGenerateCount} 张
-                </span>
-              )}
-              <ArrowRight className="w-4 h-4 opacity-80" />
-            </>
-          )}
-        </button>
+        </div>
       </div>
     </aside>
   );

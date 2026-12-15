@@ -6,6 +6,12 @@
     background-color: #f4f4f2;
     color: #18181b;
   }
+
+  code,
+  pre,
+  .font-mono {
+    font-family: "JetBrains Mono", "SFMono-Regular", ui-monospace, Menlo, Monaco, Consolas, monospace;
+  }
 }
 
 /* Minimal scrollbar */

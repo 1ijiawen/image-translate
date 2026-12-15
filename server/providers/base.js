@@ -126,6 +126,97 @@ export function inferSeedreamResolutions(modelId) {
   return ['1K', '2K', '4K'];
 }
 
+const TIER_SIDE_PX = { '1K': 1024, '1.5K': 1536, '2K': 2048, '3K': 3072, '4K': 4096 };
+
+/**
+ * Pixel-count / aspect-ratio limits for Seedream custom "WIDTHxHEIGHT" sizes.
+ * Derived from the model's supported tiers (the lowest tier sets the floor, the highest sets the cap).
+ * Values follow Ark docs as best known; any rejection triggers a tier-string fallback in doubao.js.
+ */
+export function getSeedreamPixelLimits(modelId, supportedResolutions) {
+  const id = String(modelId || '').toLowerCase();
+  const tiers = (
+    Array.isArray(supportedResolutions) && supportedResolutions.length > 0
+      ? supportedResolutions
+      : inferSeedreamResolutions(id)
+  )
+    .filter((t) => TIER_SIDE_PX[t])
+    .sort((a, b) => RESOLUTION_ORDER.indexOf(a) - RESOLUTION_ORDER.indexOf(b));
+  const lowest = tiers[0] || '1K';
+  const highest = tiers[tiers.length - 1] || '4K';
+
+  let minPixels;
+  if (id.includes('seedream-3-0') || id.includes('seedream-3.0')) {
+    minPixels = 512 * 512;
+  } else if (lowest === '1K' || lowest === '1.5K') {
+    minPixels = 1280 * 720;
+  } else {
+    minPixels = 2560 * 1440;
+  }
+
+  return {
+    minPixels,
+    maxPixels: TIER_SIDE_PX[highest] ** 2,
+    minRatio: 1 / 16,
+    maxRatio: 16,
+  };
+}
+
+/**
+ * Compute an explicit Seedream output size ("WIDTHxHEIGHT") that preserves the source aspect ratio.
+ * - matchSource=true: use the exact source pixels when they fit the model range (no post-resize needed);
+ *   otherwise scale proportionally into [modelMin, min(tierCap, modelMax)].
+ * - matchSource=false: scale the source aspect ratio to the selected tier's pixel budget.
+ * Returns null when no usable source dimensions are available (caller falls back to tier string).
+ */
+export function resolveSeedreamPixelSize({
+  modelId,
+  resolution,
+  sourceWidth,
+  sourceHeight,
+  matchSource = true,
+  supportedResolutions,
+}) {
+  const w = Math.round(Number(sourceWidth) || 0);
+  const h = Math.round(Number(sourceHeight) || 0);
+  if (w <= 0 || h <= 0) return null;
+
+  const limits = getSeedreamPixelLimits(modelId, supportedResolutions);
+  const ratio = w / h;
+  if (ratio < limits.minRatio || ratio > limits.maxRatio) return null;
+
+  const tierCap = TIER_SIDE_PX[resolution] ? TIER_SIDE_PX[resolution] ** 2 : limits.maxPixels;
+  const minPixels = limits.minPixels;
+  const maxPixels = Math.max(minPixels, Math.min(limits.maxPixels, tierCap));
+  const area = w * h;
+
+  if (matchSource && area >= minPixels && area <= maxPixels) {
+    return { width: w, height: h, size: `${w}x${h}`, mode: 'exact' };
+  }
+
+  const targetArea = matchSource
+    ? Math.min(Math.max(area, minPixels), maxPixels)
+    : Math.min(Math.max(tierCap, minPixels), limits.maxPixels);
+  const scale = Math.sqrt(targetArea / area);
+  let tw = Math.max(1, Math.round(w * scale));
+  let th = Math.max(1, Math.round(h * scale));
+  if (tw * th < minPixels) {
+    tw = Math.ceil(w * scale);
+    th = Math.ceil(h * scale);
+  }
+  if (tw * th > limits.maxPixels) {
+    tw = Math.floor(w * scale);
+    th = Math.floor(h * scale);
+  }
+
+  return {
+    width: tw,
+    height: th,
+    size: `${tw}x${th}`,
+    mode: tw * th > area ? 'upscaled' : tw * th < area ? 'downscaled' : 'exact',
+  };
+}
+
 export function inferGeminiResolutions(modelId) {
   const id = String(modelId || '').toLowerCase();
   if (
@@ -431,54 +522,68 @@ export function parseDataUri(dataUri) {
   };
 }
 
+const RTL_LANG_CODES = new Set(['ar', 'he', 'ur']);
+
 /**
- * Shared prompt builder for direct image-to-image text translation across providers.
+ * Shared prompt builder for direct image-to-image App Store screenshot translation across providers.
  */
 export function buildTranslationPrompt({
   targetLanguage,
   keepWords,
   customPrompt,
 }) {
+  const code = String(targetLanguage?.code || '').trim();
   const name = String(targetLanguage?.name || '').trim();
-  const nativeName = String(targetLanguage?.nativeName || '').trim();
   const enName = String(targetLanguage?.enName || '').trim();
-  const extraLangParts = [nativeName, enName].filter(
-    (v, i, arr) => v && v !== name && arr.indexOf(v) === i
-  );
   const langLabel =
-    extraLangParts.length > 0 ? `${name}（${extraLangParts.join(' / ')}）` : name;
+    enName && enName !== name
+      ? /[（(]/.test(name)
+        ? `${name} / ${enName}`
+        : `${name}（${enName}）`
+      : name;
 
   const keepTerms = String(keepWords || '')
     .split(/[,，、;；\r\n]+/)
-    .map((s) => s.trim())
+    .map((s) => s.trim().replace(/^["'“”‘’]+|["'“”‘’]+$/g, '').trim())
     .filter(Boolean);
   const hasKeepTerms = keepTerms.length > 0;
-  const hasCustomPrompt = Boolean(customPrompt?.trim());
+  const trimmedCustom = String(customPrompt || '').trim().replace(/[。.]$/, '');
+  const hasCustomPrompt = Boolean(trimmedCustom);
   const quotedKeepList = keepTerms.map((t) => `"${t}"`).join('、');
 
   const lines = [
-    `请对这张图片进行专业的多语言图片翻译：将图片中的可见文字精准翻译并替换为【${langLabel}】。`,
+    `请对这张 App Store 应用截图进行专业本地化翻译：将图片中的可见文字（包括营销标题、副标题以及手机屏幕内的 UI 界面、按钮和标签文案）精准翻译并替换为【${langLabel}】。`,
     `核心要求：`,
   ];
 
   let idx = 1;
   if (hasCustomPrompt) {
     lines.push(
-      `${idx++}. 【优先执行】${customPrompt.trim().replace(/[。.]$/, '')}（若与下方常规规则冲突，以本条为准）。`
+      `${idx++}. 【优先执行】${trimmedCustom}（若与下方常规规则冲突，以本条为准）。`
     );
   }
 
   if (hasKeepTerms) {
     lines.push(
-      `${idx++}. 【保持原样】仅以下指定词汇不翻译，保持原拼写与大小写：${quotedKeepList}；画面中其余标题、表头、说明与文案均需正常翻译为【${name}】。`
+      `${idx++}. 【保留原样】仅以下指定词汇不翻译，保持原拼写与大小写：${quotedKeepList}；其余标题、副标题及界面内文案均需翻译为【${name}】。`
     );
   }
 
   lines.push(
-    `${idx++}. 严格保持原图的画面比例、画幅边界、商品主体、人物、背景、构图、色彩、光影、图标、按钮形状、装饰元素和整体视觉风格不变，不要裁剪画面或添加额外边框/留白。`,
-    `${idx++}. 文字在原位置自然替换，保持与原图一致的字体风格、字号层级、对齐方式、文字颜色、描边/阴影特效与高清晰可读性，避免乱码、错别字或文字重叠溢出。`,
-    `${idx++}. 译文需地道自然、简洁有质感，符合【${name}】母语地区的电商与海报表达习惯；准确保留原图中的数字、百分比与金额数值不变${hasCustomPrompt ? '，未在上方指定修改的型号编号与品牌标识保持原样' : '，未指定翻译的品牌标识及型号编号保持原样'}。`
+    `${idx++}. 画面保真：仅替换文字内容，严格保持原图的画幅比例、边界、设备外观、UI 组件边框、图标、状态栏（时间与信号图标）、插画/商品主体、背景色彩及光影构图不变，不要裁剪画面或添加额外边框/留白。`,
+    `${idx++}. 排版防溢出：文字在原位置自然重绘，延续原字体风格、字重层级、对齐方式、文字颜色及描边/阴影效果；若【${name}】译文较长，请在原容器或安全区域内适当缩小字号或合理换行，确保清晰可读、不重叠、不超出按钮或画幅边缘。`,
+    `${idx++}. 本地化与数据：营销标题需地道简练、符合【${name}】母语区 App Store 表达习惯，UI 界面文案符合原生应用习惯；准确保留数字、百分比、价格数值、版本号及${hasCustomPrompt ? '未在上方指定修改的品牌 Logo 与型号标识' : '未要求翻译的品牌 Logo 与型号标识'}不变。`
   );
+
+  if (code === 'zh-TW') {
+    lines.push(
+      `${idx++}. 字形规范：必须使用标准繁体中文用词与字形，避免混入简体字。`
+    );
+  } else if (RTL_LANG_CODES.has(code)) {
+    lines.push(
+      `${idx++}. 排版方向：【${name}】为从右向左（RTL）书写语言，请确保文字连写准确、自右向左自然对齐排版。`
+    );
+  }
 
   return lines.join('\n');
 }
