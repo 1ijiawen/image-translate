@@ -67,7 +67,7 @@ export const TopNav: React.FC<TopNavProps> = ({
   return (
     <header className="sticky top-0 lg:static h-[52px] bg-white border-b border-[#E5E5E0] px-3 md:px-4 flex items-center justify-between gap-2 shrink-0 z-30 select-none">
       {/* Minimal Brand Identity + Sidebar Toggle */}
-      <div className="flex items-center gap-2 md:gap-2.5 min-w-0">
+      <div className="flex items-center gap-1.5 min-w-0">
         <div className="flex items-center gap-2 shrink-0">
           <img
             src="/brand-icon.png"
@@ -83,7 +83,7 @@ export const TopNav: React.FC<TopNavProps> = ({
         </div>
 
         <span
-          className="hidden lg:inline-block w-px h-4 bg-[#E5E5E0] mx-0.5 shrink-0"
+          className="hidden lg:inline-block w-px h-3.5 bg-[#E5E5E0] shrink-0"
           aria-hidden="true"
         />
 
@@ -91,7 +91,7 @@ export const TopNav: React.FC<TopNavProps> = ({
           type="button"
           onClick={onToggleHistorySidebar}
           title={historySidebarOpen ? '收起项目历史栏' : '展开项目历史栏'}
-          className={`hidden lg:flex w-8 h-8 rounded-lg items-center justify-center transition-colors cursor-pointer shrink-0 ${
+          className={`hidden lg:flex w-7 h-7 rounded-md items-center justify-center transition-colors cursor-pointer shrink-0 ${
             historySidebarOpen
               ? 'text-[#18181B] bg-[#F4F4F2] hover:bg-[#EAEAE5]'
               : 'text-[#71717A] hover:text-[#18181B] hover:bg-[#F4F4F2]'
@@ -105,7 +105,7 @@ export const TopNav: React.FC<TopNavProps> = ({
             type="button"
             onClick={onNewTask}
             title="新建任务"
-            className="ml-0.5 md:ml-1 px-2 md:px-2.5 py-1 rounded-md text-[12px] text-[#52524E] hover:text-[#18181B] hover:bg-[#F4F4F2] flex items-center gap-1 transition-colors cursor-pointer shrink-0"
+            className="ml-0.5 px-2 py-1 rounded-md text-[12px] text-[#52524E] hover:text-[#18181B] hover:bg-[#F4F4F2] flex items-center gap-1 transition-colors cursor-pointer shrink-0"
           >
             <RotateCcw className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">新建</span>
@@ -162,16 +162,11 @@ export const TopNav: React.FC<TopNavProps> = ({
               </span>
             )}
             {liveImageModels.length > 0 && (
-              <>
-                <span className="text-[10.5px] px-1.5 py-0.5 rounded bg-teal-50 text-[#0F766E] font-semibold shrink-0">
-                  {liveImageModels.length}
-                </span>
-                <ChevronDown
-                  className={`w-3.5 h-3.5 text-[#71717A] shrink-0 transition-transform duration-150 ${
-                    dropdownOpen ? 'rotate-180' : ''
-                  }`}
-                />
-              </>
+              <ChevronDown
+                className={`w-3.5 h-3.5 text-[#71717A] shrink-0 transition-transform duration-150 ${
+                  dropdownOpen ? 'rotate-180' : ''
+                }`}
+              />
             )}
           </button>
 

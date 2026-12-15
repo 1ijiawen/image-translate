@@ -27,6 +27,7 @@ import {
   normalizeProviderId,
 } from './utils/providers';
 import { MAX_SELECTED_LANGUAGES, findLanguageByCode } from './data/languages';
+import type { SampleImageItem } from './data/sampleImages';
 import {
   getAllHistoryTasks,
   saveHistoryTask,
@@ -58,6 +59,28 @@ import { SourceImageLightbox } from './components/SourceImageLightbox';
 
 const SETTINGS_STORAGE_KEY = 'image-translate-studio:settings:v1';
 const MODELS_CACHE_STORAGE_KEY = 'image-translate-studio:models-cache:v1';
+const MAX_KEEP_WORDS = 5;
+
+function normalizeKeepWords(raw?: string | string[]): string[] {
+  const items = Array.isArray(raw)
+    ? raw
+    : typeof raw === 'string'
+    ? raw.split(/[,，、;；\r\n]+/)
+    : [];
+  const seen = new Set<string>();
+  const normalized: string[] = [];
+  for (const item of items) {
+    const cleaned = String(item || '')
+      .trim()
+      .replace(/^["'“”‘’]+|["'“”‘’]+$/g, '')
+      .trim();
+    if (!cleaned || seen.has(cleaned)) continue;
+    seen.add(cleaned);
+    normalized.push(cleaned);
+    if (normalized.length >= MAX_KEEP_WORDS) break;
+  }
+  return normalized;
+}
 const ALLOWED_IMAGE_MIME_TYPES = new Set([
   'image/png',
   'image/jpeg',
@@ -257,12 +280,13 @@ export function App() {
   const [matchSourceSize, setMatchSourceSize] = useState<boolean>(true);
   const [sizeFitMode, setSizeFitMode] = useState<SizeFitMode>('contain-stretch');
   const [countPerPair, setCountPerPair] = useState<number>(1);
-  const [keepWords, setKeepWords] = useState<string>('');
+  const [keepWords, setKeepWords] = useState<string[]>([]);
   const [customPrompt, setCustomPrompt] = useState<string>('');
 
   const [results, setResults] = useState<TranslationResultItem[]>([]);
   const [isGenerating, setIsGenerating] = useState(false);
   const [progressText, setProgressText] = useState('');
+  const [loadingSampleId, setLoadingSampleId] = useState<string | null>(null);
 
   const [showMoreLangs, setShowMoreLangs] = useState(false);
   const [inspectedSourceImage, setInspectedSourceImage] = useState<UploadedImage | null>(null);
@@ -579,6 +603,27 @@ export function App() {
       }
     },
     [isGenerating, showToast]
+  );
+
+  const handleLoadSampleImage = useCallback(
+    async (sample: SampleImageItem) => {
+      if (isGenerating || loadingSampleId) return;
+      setLoadingSampleId(sample.id);
+      try {
+        const res = await fetch(sample.url);
+        if (!res.ok) throw new Error('示例图片加载失败');
+        const blob = await res.blob();
+        const file = new File([blob], sample.fileName, {
+          type: blob.type || 'image/jpeg',
+        });
+        await handleSelectFiles([file], 'auto');
+      } catch {
+        showToast('示例图片加载失败，请稍后重试', 'error');
+      } finally {
+        setLoadingSampleId(null);
+      }
+    },
+    [isGenerating, loadingSampleId, handleSelectFiles, showToast]
   );
 
   const handleRemoveSourceImage = useCallback(
@@ -1012,7 +1057,15 @@ export function App() {
       : undefined;
     const taskCreatedAt = existingHistoryItem?.createdAt || Date.now();
 
-    const targetSources = mode === 'many-to-one' ? sourceImages : sourceImages.slice(0, 1);
+    const effectiveMode: TranslationMode =
+      mode === 'many-to-one' && sourceImages.length === 1 ? 'one-to-many' : mode;
+    if (effectiveMode !== mode) {
+      setMode(effectiveMode);
+      setActivePreviewId(sourceImages[0]?.id || null);
+    }
+
+    const targetSources =
+      effectiveMode === 'many-to-one' ? sourceImages : sourceImages.slice(0, 1);
     const queue: TranslationResultItem[] = [];
     for (const srcImg of targetSources) {
       for (const lang of languages) {
@@ -1072,7 +1125,7 @@ export function App() {
               taskId,
               snapshot,
               targetSources,
-              mode,
+              effectiveMode,
               taskCreatedAt,
               thumbCache
             )
@@ -1112,25 +1165,36 @@ export function App() {
       if (!activeTaskId) setActiveTaskId(taskId);
       const updatedAll = results.map((r) => (r.id === item.id ? done : r));
       const existingHistoryItem = historyItems.find((h) => h.id === taskId);
+      const effectiveMode: TranslationMode =
+        mode === 'many-to-one' && sourceImages.length === 1 ? 'one-to-many' : mode;
+      if (effectiveMode !== mode) {
+        setMode(effectiveMode);
+      }
       await persistProjectHistory(
         taskId,
         updatedAll,
         sourceImages,
-        mode,
+        effectiveMode,
         existingHistoryItem?.createdAt
       );
     }
   };
 
-  const handleNewTask = () => {
-    if (isGenerating) return;
+  const resetWorkspace = useCallback(() => {
+    setMode('one-to-many');
     setSourceImages([]);
     setActivePreviewId(null);
     setActiveTaskId(null);
     setResults([]);
     setSelectedLangCodes([]);
-    setKeepWords('');
+    setKeepWords([]);
     setCustomPrompt('');
+    setInspectedSourceImage(null);
+  }, []);
+
+  const handleNewTask = () => {
+    if (isGenerating) return;
+    resetWorkspace();
   };
 
   const handleRestoreHistoryTask = async (task: HistoryTask) => {
@@ -1182,17 +1246,15 @@ export function App() {
     }
 
     const restoredMode: TranslationMode =
-      task.mode === 'many-to-one' || restoredSources.length > 1
-        ? 'many-to-one'
-        : 'one-to-many';
+      restoredSources.length > 1 ? 'many-to-one' : 'one-to-many';
 
     setMode(restoredMode);
     setActiveTaskId(task.id);
     setSourceImages(restoredSources);
     setActivePreviewId(restoredSources[0]?.id || null);
 
-    if (typeof task.keepWords === 'string') setKeepWords(task.keepWords);
-    if (typeof task.customPrompt === 'string') setCustomPrompt(task.customPrompt);
+    setKeepWords(normalizeKeepWords(task.keepWords));
+    setCustomPrompt(typeof task.customPrompt === 'string' ? task.customPrompt : '');
     if (task.resolution && supportedResolutions.includes(task.resolution)) {
       setResolution(task.resolution);
     }
@@ -1216,17 +1278,21 @@ export function App() {
   };
 
   const handleDeleteHistory = async (id: string) => {
+    if (isGenerating && activeTaskId === id) return;
     const items = await deleteHistoryTask(id);
     setHistoryItems(items);
     if (activeTaskId === id) {
-      setActiveTaskId(null);
+      resetWorkspace();
     }
   };
 
   const handleClearHistory = async () => {
+    if (isGenerating) return;
     const items = await clearAllHistoryTasks();
     setHistoryItems(items);
-    setActiveTaskId(null);
+    if (activeTaskId !== null) {
+      resetWorkspace();
+    }
   };
 
   return (
@@ -1274,6 +1340,8 @@ export function App() {
           results={results}
           onSelectPreviewImage={setActivePreviewId}
           onSelectFiles={handleSelectFiles}
+          onLoadSampleImage={handleLoadSampleImage}
+          loadingSampleId={loadingSampleId}
           onRetryItem={handleRetryItem}
           onRemoveSourceImage={handleRemoveSourceImage}
           onTriggerUpload={() => fileInputRef.current?.click()}

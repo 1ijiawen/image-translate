@@ -525,7 +525,7 @@ export function parseDataUri(dataUri) {
 const RTL_LANG_CODES = new Set(['ar', 'he', 'ur']);
 
 /**
- * Shared prompt builder for direct image-to-image App Store screenshot translation across providers.
+ * Shared prompt builder for direct image-to-image visual localization across providers.
  */
 export function buildTranslationPrompt({
   targetLanguage,
@@ -533,55 +533,63 @@ export function buildTranslationPrompt({
   customPrompt,
 }) {
   const code = String(targetLanguage?.code || '').trim();
-  const name = String(targetLanguage?.name || '').trim();
+  const rawName = String(targetLanguage?.name || '').trim();
   const enName = String(targetLanguage?.enName || '').trim();
+  const cleanName =
+    code === 'zh-CN' || rawName === '中文（简体）'
+      ? '简体中文'
+      : code === 'zh-TW' || rawName === '中文（繁体）'
+      ? '繁体中文'
+      : rawName;
   const langLabel =
-    enName && enName !== name
-      ? /[（(]/.test(name)
-        ? `${name} / ${enName}`
-        : `${name}（${enName}）`
-      : name;
+    enName && enName !== cleanName ? `${cleanName} (${enName})` : cleanName;
 
-  const keepTerms = String(keepWords || '')
-    .split(/[,，、;；\r\n]+/)
-    .map((s) => s.trim().replace(/^["'“”‘’]+|["'“”‘’]+$/g, '').trim())
-    .filter(Boolean);
+  const rawKeepItems = Array.isArray(keepWords)
+    ? keepWords
+    : String(keepWords || '').split(/[,，、;；\r\n]+/);
+  const keepTerms = Array.from(
+    new Set(
+      rawKeepItems
+        .map((s) => String(s || '').trim().replace(/^["'“”‘’]+|["'“”‘’]+$/g, '').trim())
+        .filter(Boolean)
+    )
+  ).slice(0, 5);
   const hasKeepTerms = keepTerms.length > 0;
   const trimmedCustom = String(customPrompt || '').trim().replace(/[。.]$/, '');
   const hasCustomPrompt = Boolean(trimmedCustom);
   const quotedKeepList = keepTerms.map((t) => `"${t}"`).join('、');
 
   const lines = [
-    `请对这张 App Store 应用截图进行专业本地化翻译：将图片中的可见文字（包括营销标题、副标题以及手机屏幕内的 UI 界面、按钮和标签文案）精准翻译并替换为【${langLabel}】。`,
+    `请对这张图片进行专业视觉本地化翻译：将图片中的可见文字（包括营销主副标题、UI 界面按钮及说明文案）精准翻译并替换为${langLabel}。`,
     `核心要求：`,
   ];
 
   let idx = 1;
   if (hasCustomPrompt) {
     lines.push(
-      `${idx++}. 【优先执行】${trimmedCustom}（若与下方常规规则冲突，以本条为准）。`
+      `${idx++}. 最高优先级指令：${trimmedCustom}（若与下方常规规则冲突，以本条为准）。`
     );
   }
 
   if (hasKeepTerms) {
     lines.push(
-      `${idx++}. 【保留原样】仅以下指定词汇不翻译，保持原拼写与大小写：${quotedKeepList}；其余标题、副标题及界面内文案均需翻译为【${name}】。`
+      `${idx++}. 保留原文：以下指定词汇强制保留原样（不翻译），不区分大小写匹配图中的对应文字，并完全保留原图中的拼写、大小写及字体样式：${quotedKeepList}。`
     );
   }
 
   lines.push(
-    `${idx++}. 画面保真：仅替换文字内容，严格保持原图的画幅比例、边界、设备外观、UI 组件边框、图标、状态栏（时间与信号图标）、插画/商品主体、背景色彩及光影构图不变，不要裁剪画面或添加额外边框/留白。`,
-    `${idx++}. 排版防溢出：文字在原位置自然重绘，延续原字体风格、字重层级、对齐方式、文字颜色及描边/阴影效果；若【${name}】译文较长，请在原容器或安全区域内适当缩小字号或合理换行，确保清晰可读、不重叠、不超出按钮或画幅边缘。`,
-    `${idx++}. 本地化与数据：营销标题需地道简练、符合【${name}】母语区 App Store 表达习惯，UI 界面文案符合原生应用习惯；准确保留数字、百分比、价格数值、版本号及${hasCustomPrompt ? '未在上方指定修改的品牌 Logo 与型号标识' : '未要求翻译的品牌 Logo 与型号标识'}不变。`
+    `${idx++}. 画面保真：仅替换文字内容，原文字擦除后的区域用周围背景的纹理与渐变自然无缝填充；完整保留原图的画幅比例与构图边缘，严格保持设备外观、UI 组件边框、图标、状态栏、插画与主体元素、背景色彩及光影构图不变。`,
+    `${idx++}. 排版适配：文字在原位置自然重绘，延续原字体风格、字重层级、对齐方式、文字颜色及描边/阴影效果；若${cleanName}译文较长，请在原容器或安全区域内适当缩小字号或合理换行，确保清晰可读、字距舒展，文字完整容纳于原有按钮及画幅安全区域内。`,
+    `${idx++}. 本地化与数据：译文需地道简练、符合${cleanName}母语区自然表达习惯（如含应用界面，按钮与标签文案需符合原生应用用语）；准确保留数字、百分比、价格数值、版本号及${hasCustomPrompt ? '未在上方指定修改的品牌 Logo 与型号标识' : '未要求翻译的品牌 Logo 与型号标识'}不变。`
   );
 
   if (code === 'zh-TW') {
     lines.push(
-      `${idx++}. 字形规范：必须使用标准繁体中文用词与字形，避免混入简体字。`
+      `${idx++}. 字形规范：统一采用标准繁体中文用词与传统字形。`
     );
   } else if (RTL_LANG_CODES.has(code)) {
     lines.push(
-      `${idx++}. 排版方向：【${name}】为从右向左（RTL）书写语言，请确保文字连写准确、自右向左自然对齐排版。`
+      `${idx++}. 排版方向：${cleanName}为从右向左（RTL）书写语言，请确保文字连写准确、自右向左自然对齐排版。`
     );
   }
 

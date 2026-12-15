@@ -159,7 +159,7 @@ export interface HistoryTask {
     width: number;
     height: number;
   }>;
-  keepWords?: string;
+  keepWords?: string | string[];
   customPrompt?: string;
   languages: LanguageItem[];
   results: Array<{

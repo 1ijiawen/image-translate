@@ -13,7 +13,6 @@ import {
   SlidersHorizontal,
   Sparkles,
   Check,
-  RotateCcw,
   ShieldCheck,
 } from 'lucide-react';
 import type {
@@ -618,9 +617,8 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
   const isProbing = probingProvider === activeProvider;
   const feedback = connectFeedback[activeProvider] || null;
   const defaultBaseUrl = providerMeta.defaultBaseUrl;
-  const isBaseUrlModified = Boolean(
-    activeProfile.baseUrl.trim() && activeProfile.baseUrl.trim() !== defaultBaseUrl
-  );
+  const resolvedBaseUrl = (activeProfile.baseUrl || defaultBaseUrl).trim() || defaultBaseUrl;
+  const displayBaseUrl = resolvedBaseUrl.replace(/^https?:\/\//i, '');
 
   const effectiveImageStatus = effectiveImageModel
     ? getEffectiveImageAvailability(effectiveImageModel)
@@ -880,9 +878,9 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
           </header>
 
           {/* Single Unified Scrollable Body (zero nested scroll traps) */}
-          <div className="flex-1 overflow-y-auto px-5 sm:px-6 py-5 space-y-5">
+          <div className="flex-1 overflow-y-auto px-5 sm:px-6 py-4 space-y-4">
             {/* Zone 1: Credentials & Gateway */}
-            <section className="space-y-2.5">
+            <section className="space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <label
                   htmlFor="provider-api-key"
@@ -890,44 +888,15 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
                 >
                   API Key
                 </label>
-                <div className="flex items-center gap-3 text-[11.5px]">
-                  {hasServerKey && !activeProfile.apiKey.trim() && (
-                    <span className="text-[#0F766E] font-medium">使用服务端 .env 密钥</span>
-                  )}
-                  {activeProfile.apiKey && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        updateActiveProfile({
-                          ...getEmptyProviderProfile(activeProvider),
-                          baseUrl: activeProfile.baseUrl,
-                        });
-                        setDraftModelsByProvider((prev) => {
-                          const next = { ...prev };
-                          delete next[activeProvider];
-                          return next;
-                        });
-                        setVerifiedCredsByProvider((prev) => {
-                          const next = { ...prev };
-                          delete next[activeProvider];
-                          return next;
-                        });
-                        setConnectFeedback((prev) => {
-                          const next = { ...prev };
-                          delete next[activeProvider];
-                          return next;
-                        });
-                      }}
-                      className="text-[#71717A] hover:text-rose-600 transition-colors cursor-pointer"
-                    >
-                      清除 Key
-                    </button>
-                  )}
-                </div>
+                {hasServerKey && !activeProfile.apiKey.trim() && (
+                  <span className="text-[11.5px] text-[#0F766E] font-medium">
+                    使用服务端 .env 密钥
+                  </span>
+                )}
               </div>
 
               <div className="flex flex-col sm:flex-row gap-2">
-                <div className="relative flex-1">
+                <div className="relative flex-1 group">
                   <input
                     id="provider-api-key"
                     ref={keyInputRef}
@@ -975,16 +944,52 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
                         ? '已配置服务端 .env 密钥（可留空，或输入覆盖）'
                         : providerMeta.keyPlaceholder || '请输入 API Key'
                     }
-                    className="w-full h-10 pl-3.5 pr-10 text-[13px] bg-[#F7F7F4] border border-[#E5E5E0] rounded-xl text-[#18181B] placeholder:text-[#A1A1AA] focus:outline-none focus:bg-white focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/10 font-mono transition-colors"
+                    className={`w-full h-10 pl-3.5 ${
+                      activeProfile.apiKey ? 'pr-16' : 'pr-10'
+                    } text-[13px] bg-[#F7F7F4] border border-[#E5E5E0] rounded-xl text-[#18181B] placeholder:text-[#A1A1AA] focus:outline-none focus:bg-white focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/10 font-mono transition-colors`}
                   />
-                  <button
-                    type="button"
-                    onClick={() => setShowKey((v) => !v)}
-                    aria-label={showKey ? '隐藏密钥' : '显示密钥'}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 w-7 h-7 rounded-md flex items-center justify-center text-[#71717A] hover:text-[#18181B] hover:bg-[#ECECE7] transition-colors cursor-pointer"
-                  >
-                    {showKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
+                  <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-0.5">
+                    {activeProfile.apiKey && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          updateActiveProfile({
+                            ...getEmptyProviderProfile(activeProvider),
+                            baseUrl: activeProfile.baseUrl,
+                          });
+                          setDraftModelsByProvider((prev) => {
+                            const next = { ...prev };
+                            delete next[activeProvider];
+                            return next;
+                          });
+                          setVerifiedCredsByProvider((prev) => {
+                            const next = { ...prev };
+                            delete next[activeProvider];
+                            return next;
+                          });
+                          setConnectFeedback((prev) => {
+                            const next = { ...prev };
+                            delete next[activeProvider];
+                            return next;
+                          });
+                          keyInputRef.current?.focus();
+                        }}
+                        title="清除 Key"
+                        aria-label="清除 Key"
+                        className="w-6 h-6 rounded-md flex items-center justify-center text-[#A1A1AA] hover:text-rose-600 hover:bg-rose-50/80 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 transition-all cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setShowKey((v) => !v)}
+                      aria-label={showKey ? '隐藏密钥' : '显示密钥'}
+                      className="w-7 h-7 rounded-md flex items-center justify-center text-[#71717A] hover:text-[#18181B] hover:bg-[#ECECE7] transition-colors cursor-pointer"
+                    >
+                      {showKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
                 </div>
 
                 <button
@@ -1012,34 +1017,13 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
                 </button>
               </div>
 
-              {/* Base URL Input (pre-filled with provider default) */}
-              <div className="pt-1 space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <label
-                    htmlFor="provider-base-url"
-                    className="text-[12px] font-medium text-[#52524E]"
-                  >
-                    Base URL
-                  </label>
-                  {isBaseUrlModified && (
-                    <button
-                      type="button"
-                      onClick={() => updateActiveProfile({ baseUrl: defaultBaseUrl })}
-                      className="text-[11.5px] text-[#0F766E] hover:underline font-medium inline-flex items-center gap-1 cursor-pointer"
-                    >
-                      <RotateCcw className="w-3 h-3" />
-                      恢复默认
-                    </button>
-                  )}
-                </div>
-                <input
-                  id="provider-base-url"
-                  type="text"
-                  value={activeProfile.baseUrl}
-                  onChange={(e) => updateActiveProfile({ baseUrl: e.target.value })}
-                  placeholder={defaultBaseUrl}
-                  className="w-full h-9 px-3 text-[12px] bg-[#F7F7F4] border border-[#E5E5E0] rounded-lg text-[#18181B] placeholder:text-[#A1A1AA] focus:outline-none focus:bg-white focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/10 font-mono transition-colors"
-                />
+              {/* Compact Read-Only Endpoint Tag */}
+              <div
+                title={resolvedBaseUrl}
+                className="inline-flex items-center gap-1.5 max-w-full px-2.5 py-1 rounded-md bg-[#F7F7F4] border border-[#EAEAE5] text-[11.5px] text-[#71717A]"
+              >
+                <span className="shrink-0">接入点：</span>
+                <span className="font-mono text-[#52524E] truncate">{displayBaseUrl}</span>
               </div>
 
               {/* Connection Error / Feedback Banner */}

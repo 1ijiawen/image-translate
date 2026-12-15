@@ -357,7 +357,7 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
       </div>
 
       {/* Subtle Local Storage Footer */}
-      <div className="px-3.5 py-2.5 border-t border-[#EFEFEC] bg-[#FAFAF8] flex items-center gap-1.5 text-[11px] text-[#71717A] shrink-0">
+      <div className="px-4 py-3 border-t border-[#E5E5E0] bg-[#FAFAF8] flex items-center gap-2 text-[11px] text-[#71717A] shrink-0">
         <ShieldCheck className="w-3.5 h-3.5 text-[#0F766E] shrink-0" />
         <span className="truncate">仅保存于当前浏览器本地</span>
       </div>

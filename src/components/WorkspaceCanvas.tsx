@@ -25,6 +25,7 @@ import type {
   UploadedImage,
 } from '../types';
 import { CompareSlider } from './CompareSlider';
+import { SAMPLE_IMAGES, type SampleImageItem } from '../data/sampleImages';
 
 interface WorkspaceCanvasProps {
   mode: TranslationMode;
@@ -33,6 +34,8 @@ interface WorkspaceCanvasProps {
   results: TranslationResultItem[];
   onSelectPreviewImage: (id: string) => void;
   onSelectFiles: (files: FileList | File[], behavior?: 'auto' | 'append') => void;
+  onLoadSampleImage: (sample: SampleImageItem) => void;
+  loadingSampleId: string | null;
   onRetryItem: (item: TranslationResultItem) => void;
   onRemoveSourceImage: (id?: string) => void;
   onTriggerUpload: () => void;
@@ -72,6 +75,8 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
   results,
   onSelectPreviewImage,
   onSelectFiles,
+  onLoadSampleImage,
+  loadingSampleId,
   onRetryItem,
   onRemoveSourceImage,
   onTriggerUpload,
@@ -322,6 +327,31 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
               <SlidersHorizontal className="w-3.5 h-3.5 text-[#71717A]" />
               配置模型与 Key
             </button>
+          </div>
+
+          {/* Lightweight Sample Image Quick-Try Row */}
+          <div className="mt-4 flex flex-wrap items-center justify-center gap-1 text-[12px] text-[#71717A]">
+            <span>试试示例图片：</span>
+            {SAMPLE_IMAGES.map((sample, idx) => (
+              <React.Fragment key={sample.id}>
+                {idx > 0 && (
+                  <span className="text-[#D4D4CE] select-none" aria-hidden="true">
+                    /
+                  </span>
+                )}
+                <button
+                  type="button"
+                  disabled={loadingSampleId !== null}
+                  onClick={() => onLoadSampleImage(sample)}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[#52524E] hover:text-[#0F766E] hover:bg-white/90 border border-transparent hover:border-[#CBE3DF] transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-wait"
+                >
+                  {loadingSampleId === sample.id && (
+                    <Loader2 className="w-3 h-3 animate-spin text-[#0F766E]" />
+                  )}
+                  <span>{sample.label}</span>
+                </button>
+              </React.Fragment>
+            ))}
           </div>
         </div>
       </main>
