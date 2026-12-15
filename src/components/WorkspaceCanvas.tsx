@@ -15,29 +15,23 @@ import {
   SlidersHorizontal,
   Upload,
   Image as ImageIcon,
-  History,
+  Languages,
   ZoomIn,
   ZoomOut,
   RotateCcw,
 } from 'lucide-react';
 import type {
-  HistoryTask,
-  SamplePreset,
   TranslationResultItem,
   UploadedImage,
 } from '../types';
-import { SAMPLE_PRESETS } from '../data/samples';
 import { CompareSlider } from './CompareSlider';
 
 interface WorkspaceCanvasProps {
   sourceImage: UploadedImage | null;
   results: TranslationResultItem[];
-  historyItems: HistoryTask[];
   onSelectFiles: (files: FileList | File[]) => void;
   onRetryItem: (item: TranslationResultItem) => void;
   onRemoveSourceImage: () => void;
-  onSelectSample: (preset: SamplePreset) => void;
-  onRestoreHistoryTask: (task: HistoryTask) => void;
   onTriggerUpload: () => void;
   onOpenSettings: () => void;
 }
@@ -71,12 +65,9 @@ async function triggerFileDownload(url: string, filename: string) {
 export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
   sourceImage,
   results,
-  historyItems,
   onSelectFiles,
   onRetryItem,
   onRemoveSourceImage,
-  onSelectSample,
-  onRestoreHistoryTask,
   onTriggerUpload,
   onOpenSettings,
 }) => {
@@ -172,7 +163,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
     }
   };
 
-  // State 1: Clean Internal Tool Dropzone Canvas
+  // State 1: Studio Architectural Grid Empty Workspace
   if (!sourceImage && results.length === 0) {
     return (
       <main
@@ -188,111 +179,85 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
             onSelectFiles(e.dataTransfer.files);
           }
         }}
-        className="flex-1 flex flex-col items-center justify-center p-4 sm:p-6 lg:p-10 min-w-0 md:h-full md:overflow-auto studio-dot-grid"
+        className="relative flex-1 flex flex-col items-center p-5 sm:p-8 lg:p-10 min-w-0 lg:h-full lg:overflow-auto studio-dot-grid"
       >
-        <div className="w-full max-w-2xl space-y-6">
-          {/* Centered Functional Dropzone */}
+        {/* Full-canvas drag highlight */}
+        {stageDragging && (
+          <div className="pointer-events-none absolute inset-4 rounded-2xl border-2 border-dashed border-[#0F766E] bg-teal-50/40 z-20 flex items-center justify-center">
+            <div className="px-4 py-2 rounded-xl bg-white shadow-md border border-[#CBE3DF] text-[13px] font-semibold text-[#0F766E] inline-flex items-center gap-2">
+              <Upload className="w-4 h-4" />
+              松开即可加载图片到工作区
+            </div>
+          </div>
+        )}
+
+        <div className="w-full max-w-xl my-auto flex flex-col items-center text-center">
+          {/* Top micro tagline */}
+          <div className="text-[10.5px] font-mono uppercase tracking-[0.2em] text-[#71717A] mb-5">
+            AI IMAGE TRANSLATION · HIGH-FIDELITY LAYOUT
+          </div>
+
+          {/* Centered Studio Emblem */}
           <div
             onClick={onTriggerUpload}
-            className={`rounded-2xl border-2 border-dashed transition-all p-10 sm:p-14 text-center cursor-pointer bg-white ${
-              stageDragging
-                ? 'border-[#0F766E] bg-teal-50/40 scale-[1.01]'
-                : 'border-[#D8D8D2] hover:border-[#18181B]'
-            }`}
+            className="w-16 h-16 rounded-2xl bg-[#18181B] text-white flex items-center justify-center shadow-lg border border-black/10 cursor-pointer hover:scale-[1.03] active:scale-[0.98] transition-transform mb-6"
+            style={{
+              boxShadow:
+                '0 12px 24px -8px rgba(24, 24, 27, 0.28), 0 0 0 1px rgba(24, 24, 27, 0.08)',
+            }}
           >
-            <div className="w-12 h-12 rounded-2xl bg-[#F4F4F2] border border-[#E5E5E0] text-[#18181B] flex items-center justify-center mx-auto mb-4">
-              <Upload className="w-5 h-5" />
-            </div>
-            <h2 className="text-[17px] font-semibold text-[#18181B]">
-              拖拽图片到这里，或点击上传
-            </h2>
-            <p className="text-[13px] text-[#71717A] mt-1.5">
-              支持上传 PNG / JPG / WEBP 图片
-            </p>
-            <div className="mt-5 inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#18181B] text-white text-[13px] font-medium">
+            <Languages className="w-7 h-7" />
+          </div>
+
+          {/* Hero Headline & Subtitle */}
+          <h2 className="text-[22px] sm:text-[25px] font-semibold tracking-tight text-[#18181B] text-balance">
+            一键图片多语言本地化
+          </h2>
+          <p className="text-[13px] text-[#71717A] mt-2 leading-relaxed text-pretty max-w-lg">
+            拖拽图片至此、直接粘贴剪贴板图片，或点击下方按钮上传 PNG / JPG / WEBP
+          </p>
+
+          {/* Compact 3-Step Flow Hint */}
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-x-5 gap-y-1.5 text-[11.5px] text-[#71717A]">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-4 h-4 rounded-full bg-white border border-[#DCDCD6] text-[10px] font-mono font-semibold text-[#52524E] inline-flex items-center justify-center">
+                1
+              </span>
+              上传源图片
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-4 h-4 rounded-full bg-white border border-[#DCDCD6] text-[10px] font-mono font-semibold text-[#52524E] inline-flex items-center justify-center">
+                2
+              </span>
+              右侧选择语种与参数
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-4 h-4 rounded-full bg-white border border-[#DCDCD6] text-[10px] font-mono font-semibold text-[#52524E] inline-flex items-center justify-center">
+                3
+              </span>
+              生成并对比下载
+            </span>
+          </div>
+
+          {/* Primary Action Button Cluster */}
+          <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
+            <button
+              type="button"
+              onClick={onTriggerUpload}
+              className="h-10 px-5 rounded-xl btn-studio-primary text-[13.5px] font-medium inline-flex items-center gap-2 cursor-pointer"
+            >
               <ImageIcon className="w-4 h-4" />
               选择本地图片
-            </div>
+            </button>
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              className="h-10 px-4 rounded-xl bg-white hover:bg-[#FAFAF8] border border-[#E5E5E0] hover:border-[#CFCFC8] text-[#27272A] text-[13px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer shadow-2xs"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5 text-[#71717A]" />
+              配置模型与 Key
+            </button>
           </div>
-
-          {/* Quick Test Samples with Real Thumbnails */}
-          <div className="bg-white rounded-xl border border-[#E5E5E0] p-4">
-            <div className="flex items-center justify-between mb-3">
-              <span className="text-[12px] font-semibold text-[#71717A]">
-                快速测试样例
-              </span>
-              <span className="text-[11px] text-[#A1A1AA]">点击即刻加载</span>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-              {SAMPLE_PRESETS.map((preset) => (
-                <button
-                  key={preset.id}
-                  type="button"
-                  onClick={() => onSelectSample(preset)}
-                  className="p-2 rounded-lg border border-[#EFEFEC] hover:border-[#0F766E] bg-[#FAFAF8] hover:bg-teal-50/30 flex items-center gap-2.5 text-left transition-colors cursor-pointer group"
-                >
-                  <div className="w-11 h-14 rounded-md overflow-hidden bg-white border border-[#E5E5E0] shrink-0">
-                    <img
-                      src={preset.src}
-                      alt={preset.title}
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform"
-                    />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-[12.5px] font-semibold text-[#18181B] truncate">
-                        {preset.title}
-                      </span>
-                      <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-white border border-[#E5E5E0] text-[#52524E] shrink-0">
-                        {preset.langTag}
-                      </span>
-                    </div>
-                    <div className="text-[11px] text-[#71717A] truncate mt-0.5">
-                      {preset.subtitle}
-                    </div>
-                  </div>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Recent Tasks Shortcut (if any) */}
-          {historyItems.length > 0 && (
-            <div className="bg-white rounded-xl border border-[#E5E5E0] p-4">
-              <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[#71717A] mb-3">
-                <History className="w-3.5 h-3.5" />
-                最近任务
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                {historyItems.slice(0, 3).map((task) => (
-                  <button
-                    key={task.id}
-                    type="button"
-                    onClick={() => onRestoreHistoryTask(task)}
-                    className="p-2 rounded-lg border border-[#EFEFEC] hover:border-[#0F766E] bg-[#FAFAF8] flex items-center gap-2.5 text-left transition-colors cursor-pointer"
-                  >
-                    <div className="w-10 h-10 rounded-md overflow-hidden bg-white border border-[#E5E5E0] shrink-0">
-                      {task.sourceThumb && (
-                        <img
-                          src={task.sourceThumb}
-                          alt={task.sourceName}
-                          className="w-full h-full object-cover"
-                        />
-                      )}
-                    </div>
-                    <div className="min-w-0">
-                      <div className="text-[12px] font-semibold text-[#18181B] truncate">
-                        {task.sourceName}
-                      </div>
-                      <div className="text-[11px] text-[#71717A] truncate">
-                        {task.languages.map((l) => l.name.replace('（简体）', '')).join(' / ')}
-                      </div>
-                    </div>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
         </div>
       </main>
     );
@@ -301,8 +266,8 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
   // State 2: Single Uploaded Source Preview (before generation) with inline wheel zoom & pan
   if (sourceImage && results.length === 0) {
     return (
-      <main className="flex-1 flex flex-col min-w-0 md:h-full md:overflow-hidden studio-dot-grid">
-        <div className="min-h-11 py-2 px-4 md:px-5 bg-white border-b border-[#E5E5E0] flex flex-wrap items-center justify-between gap-2 text-[12.5px] shrink-0">
+      <main className="flex-1 flex flex-col min-w-0 lg:h-full lg:overflow-hidden studio-dot-grid">
+        <div className="min-h-11 py-1.5 px-4 bg-white border-b border-[#EFEFEC] flex flex-wrap items-center justify-between gap-2 text-[12.5px] shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             <span className="font-semibold text-[#18181B] shrink-0">待翻译原图</span>
             <span className="text-[11.5px] font-mono text-[#71717A] truncate">
@@ -362,8 +327,8 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
           </div>
         </div>
 
-        <div className="flex-1 md:overflow-hidden p-4 md:p-5 flex items-center justify-center">
-          <div className="w-full min-h-[300px] md:h-full max-w-4xl bg-white rounded-xl border border-[#E5E5E0] overflow-hidden flex flex-col">
+        <div className="flex-1 lg:overflow-hidden p-4 md:p-5 flex items-center justify-center">
+          <div className="w-full min-h-[300px] lg:h-full max-w-4xl bg-white rounded-xl border border-[#E5E5E0] overflow-hidden flex flex-col shadow-2xs">
             <div
               onWheel={(e) => {
                 e.preventDefault();
@@ -418,9 +383,9 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
 
   // State 3: Translation Results Workspace
   return (
-    <main className="flex-1 flex flex-col min-w-0 md:h-full md:overflow-hidden studio-dot-grid">
+    <main className="flex-1 flex flex-col min-w-0 lg:h-full lg:overflow-hidden studio-dot-grid">
       {/* Unified Minimal Results Toolbar */}
-      <div className="px-4 md:px-5 py-2.5 bg-white border-b border-[#E5E5E0] flex flex-wrap items-center justify-between gap-3 shrink-0">
+      <div className="min-h-11 px-4 py-1.5 bg-white border-b border-[#EFEFEC] flex flex-wrap items-center justify-between gap-2.5 shrink-0">
         {/* Language Filter Pills */}
         <div className="flex items-center gap-1.5 overflow-x-auto">
           <button
@@ -473,8 +438,8 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
       </div>
 
       {/* Results Grid */}
-      <div className="flex-1 overflow-y-auto p-5">
-        <div className="grid gap-4 grid-cols-1 sm:grid-cols-2 xl:grid-cols-3">
+      <div className="flex-1 overflow-y-auto p-4 xl:p-5">
+        <div className="grid gap-4 grid-cols-1 xl:grid-cols-2 2xl:grid-cols-3">
           {filteredResults.map((item) => {
             const safeFilename = `${item.sourceImageName.replace(/\.[^/.]+$/, '')}_${item.language.code}_${item.resolution}.png`;
             return (

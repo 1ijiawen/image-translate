@@ -7,7 +7,6 @@ import type {
   ProviderId,
   RemoteModelsResponse,
   ResolutionTier,
-  SamplePreset,
   ServerConfig,
   TranslationResultItem,
   UploadedImage,
@@ -31,6 +30,7 @@ import {
   clearAllHistoryTasks,
 } from './utils/historyDb';
 import { TopNav } from './components/TopNav';
+import { HistorySidebar } from './components/HistorySidebar';
 import { ControlPanel } from './components/ControlPanel';
 import { WorkspaceCanvas } from './components/WorkspaceCanvas';
 import { MoreLanguagesModal } from './components/MoreLanguagesModal';
@@ -220,6 +220,7 @@ export function App() {
   const [showMoreLangs, setShowMoreLangs] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
+  const [historySidebarOpen, setHistorySidebarOpen] = useState(true);
 
   const [historyItems, setHistoryItems] = useState<HistoryTask[]>([]);
   const [toast, setToast] = useState<{ type: 'info' | 'error' | 'success'; text: string } | null>(
@@ -442,7 +443,7 @@ export function App() {
     [showToast]
   );
 
-  // Global Ctrl+V clipboard paste (single image)
+  // Global clipboard paste (single image)
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
       const activeTag = (document.activeElement?.tagName || '').toLowerCase();
@@ -463,31 +464,6 @@ export function App() {
     window.addEventListener('paste', onPaste);
     return () => window.removeEventListener('paste', onPaste);
   }, [handleSelectFiles]);
-
-  const handleSelectSample = useCallback(
-    async (preset: SamplePreset) => {
-      try {
-        const res = await fetch(preset.src);
-        if (!res.ok) throw new Error('样例图片加载失败');
-        const blob = await res.blob();
-        const file = new File([blob], preset.filename, {
-          type: blob.type || 'image/jpeg',
-        });
-        const loaded = await readImageFile(file);
-        setSourceImage(loaded);
-        setActiveTaskId(null);
-        setResults([]);
-        setSelectedLangCodes([]);
-        showToast(`已加载测试样例「${preset.title}」`, 'success');
-      } catch (err) {
-        showToast(
-          err instanceof Error ? err.message : '样例加载失败',
-          'error'
-        );
-      }
-    },
-    [showToast]
-  );
 
   const handleToggleLanguage = useCallback((code: string) => {
     setSelectedLangCodes((prev) => {
@@ -817,6 +793,7 @@ export function App() {
   };
 
   const handleRestoreHistoryTask = async (task: HistoryTask) => {
+    if (isGenerating) return;
     const rawSourceUri = task.sourceDataUri || task.sourceThumb;
     let resolvedSource: UploadedImage | null = null;
 
@@ -873,7 +850,7 @@ export function App() {
   };
 
   return (
-    <div className="min-h-screen md:h-screen w-full md:w-screen overflow-x-hidden md:overflow-hidden flex flex-col bg-[#F4F4F2]">
+    <div className="min-h-screen lg:h-screen w-full lg:w-screen overflow-x-hidden lg:overflow-hidden flex flex-col bg-[#F4F4F2]">
       <TopNav
         settings={settings}
         serverConfig={serverConfig}
@@ -886,13 +863,43 @@ export function App() {
           })
         }
         onOpenHistory={() => setShowHistory(true)}
+        historySidebarOpen={historySidebarOpen}
+        onToggleHistorySidebar={() => setHistorySidebarOpen((v) => !v)}
         onOpenSettings={() => setShowSettings(true)}
         onNewTask={handleNewTask}
         canReset={!isGenerating && (Boolean(sourceImage) || results.length > 0)}
         historyCount={historyItems.length}
       />
 
-      <div className="flex-1 flex flex-col md:flex-row md:min-h-0 md:overflow-hidden">
+      {/* 3-Column Workbench: Left Project History | Center Workspace | Right Config Panel */}
+      <div className="flex-1 flex flex-col lg:flex-row lg:min-h-0 lg:overflow-hidden">
+        {historySidebarOpen && (
+          <HistorySidebar
+            items={historyItems}
+            activeTaskId={activeTaskId}
+            sourceImage={sourceImage}
+            isGenerating={isGenerating}
+            progressText={progressText}
+            onSelectTask={handleRestoreHistoryTask}
+            onDeleteTask={handleDeleteHistory}
+            onClearAll={handleClearHistory}
+          />
+        )}
+
+        <WorkspaceCanvas
+          sourceImage={sourceImage}
+          results={results}
+          onSelectFiles={handleSelectFiles}
+          onRetryItem={handleRetryItem}
+          onRemoveSourceImage={() => {
+            setSourceImage(null);
+            setActiveTaskId(null);
+            setResults([]);
+          }}
+          onTriggerUpload={() => fileInputRef.current?.click()}
+          onOpenSettings={() => setShowSettings(true)}
+        />
+
         <ControlPanel
           fileInputRef={fileInputRef}
           sourceImage={sourceImage}
@@ -920,23 +927,6 @@ export function App() {
           progressText={progressText}
           onGenerate={handleGenerate}
           onNewTask={handleNewTask}
-        />
-
-        <WorkspaceCanvas
-          sourceImage={sourceImage}
-          results={results}
-          historyItems={historyItems}
-          onSelectFiles={handleSelectFiles}
-          onRetryItem={handleRetryItem}
-          onRemoveSourceImage={() => {
-            setSourceImage(null);
-            setActiveTaskId(null);
-            setResults([]);
-          }}
-          onSelectSample={handleSelectSample}
-          onRestoreHistoryTask={handleRestoreHistoryTask}
-          onTriggerUpload={() => fileInputRef.current?.click()}
-          onOpenSettings={() => setShowSettings(true)}
         />
       </div>
 

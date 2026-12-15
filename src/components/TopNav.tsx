@@ -6,6 +6,7 @@ import {
   ChevronDown,
   Check,
   RotateCcw,
+  PanelLeft,
 } from 'lucide-react';
 import type { ModelSettings, RemoteModelsResponse, ServerConfig } from '../types';
 import { getProviderMeta, hasServerKeyForProvider } from '../utils/providers';
@@ -16,6 +17,8 @@ interface TopNavProps {
   remoteModels: RemoteModelsResponse | null;
   onSelectQuickModel: (modelId: string) => void;
   onOpenHistory: () => void;
+  historySidebarOpen: boolean;
+  onToggleHistorySidebar: () => void;
   onOpenSettings: () => void;
   onNewTask: () => void;
   canReset: boolean;
@@ -28,6 +31,8 @@ export const TopNav: React.FC<TopNavProps> = ({
   remoteModels,
   onSelectQuickModel,
   onOpenHistory,
+  historySidebarOpen,
+  onToggleHistorySidebar,
   onOpenSettings,
   onNewTask,
   canReset,
@@ -61,9 +66,9 @@ export const TopNav: React.FC<TopNavProps> = ({
     activeAvailability === 'not_open' || activeAvailability === 'unavailable';
 
   return (
-    <header className="sticky top-0 md:static h-[52px] bg-white border-b border-[#E5E5E0] px-3 md:px-4 flex items-center justify-between gap-2 shrink-0 z-30 select-none">
-      {/* Minimal Brand Identity */}
-      <div className="flex items-center gap-2 md:gap-3 min-w-0">
+    <header className="sticky top-0 lg:static h-[52px] bg-white border-b border-[#E5E5E0] px-3 md:px-4 flex items-center justify-between gap-2 shrink-0 z-30 select-none">
+      {/* Minimal Brand Identity + Sidebar Toggle */}
+      <div className="flex items-center gap-2 md:gap-2.5 min-w-0">
         <div className="flex items-center gap-2 shrink-0">
           <div className="w-7 h-7 rounded-lg bg-[#18181B] text-white flex items-center justify-center">
             <Languages className="w-4 h-4" />
@@ -75,6 +80,24 @@ export const TopNav: React.FC<TopNavProps> = ({
             Studio
           </span>
         </div>
+
+        <span
+          className="hidden lg:inline-block w-px h-4 bg-[#E5E5E0] mx-0.5 shrink-0"
+          aria-hidden="true"
+        />
+
+        <button
+          type="button"
+          onClick={onToggleHistorySidebar}
+          title={historySidebarOpen ? '收起项目历史栏' : '展开项目历史栏'}
+          className={`hidden lg:flex w-8 h-8 rounded-lg items-center justify-center transition-colors cursor-pointer shrink-0 ${
+            historySidebarOpen
+              ? 'text-[#18181B] bg-[#F4F4F2] hover:bg-[#EAEAE5]'
+              : 'text-[#71717A] hover:text-[#18181B] hover:bg-[#F4F4F2]'
+          }`}
+        >
+          <PanelLeft className="w-4 h-4" />
+        </button>
 
         {canReset && (
           <button
@@ -261,17 +284,17 @@ export const TopNav: React.FC<TopNavProps> = ({
           )}
         </div>
 
-        {/* History Trigger */}
+        {/* Mobile/Tablet History Drawer Trigger (desktop uses docked Left Sidebar) */}
         <button
           type="button"
           onClick={onOpenHistory}
-          title="任务历史"
-          className="h-8 px-2 md:px-2.5 rounded-lg border border-[#E5E5E0] bg-white hover:bg-[#F4F4F2] text-[12.5px] font-medium text-[#3F3F46] flex items-center gap-1.5 transition-colors cursor-pointer"
+          title="项目历史"
+          className="lg:hidden h-8 px-2 md:px-2.5 rounded-lg border border-[#E5E5E0] bg-white hover:bg-[#F4F4F2] text-[12.5px] font-medium text-[#3F3F46] flex items-center gap-1.5 transition-colors cursor-pointer"
         >
           <History className="w-3.5 h-3.5 text-[#71717A]" />
           <span className="hidden sm:inline">历史</span>
           {historyCount > 0 && (
-            <span className="text-[11px] px-1.5 rounded-full bg-[#F4F4F2] text-[#52524E] font-mono">
+            <span className="text-[11px] px-1.5 rounded-full bg-[#F4F4F2] text-[#52524E] font-mono tabular-nums">
               {historyCount}
             </span>
           )}

@@ -150,12 +150,3 @@ export interface HistoryTask {
     durationMs?: number;
   }>;
 }
-
-export interface SamplePreset {
-  id: string;
-  title: string;
-  langTag: string;
-  subtitle: string;
-  src: string;
-  filename: string;
-}

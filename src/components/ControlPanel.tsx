@@ -91,7 +91,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
   };
 
   return (
-    <aside className="w-full md:w-[332px] bg-white border-b md:border-b-0 md:border-r border-[#E5E5E0] flex flex-col shrink-0 md:h-full md:overflow-hidden">
+    <aside className="w-full lg:w-[308px] xl:w-[332px] bg-white border-t lg:border-t-0 lg:border-l border-[#E5E5E0] flex flex-col shrink-0 lg:h-full lg:overflow-hidden">
       <input
         ref={fileInputRef}
         type="file"
@@ -105,7 +105,22 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
         }}
       />
 
-      <div className="md:flex-1 md:overflow-y-auto px-4 py-4 space-y-5">
+      {/* Panel Header - aligns horizontally with Left Sidebar & Center Toolbar */}
+      <div className="h-11 px-4 border-b border-[#EFEFEC] flex items-center justify-between gap-2 shrink-0 select-none">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="w-[3px] h-3.5 rounded-full bg-[#18181B] shrink-0" />
+          <span className="text-[12.5px] font-semibold text-[#18181B]">
+            翻译配置
+          </span>
+        </div>
+        <span className="text-[11px] font-mono tabular-nums text-[#71717A] truncate">
+          {selectedLangCodes.length > 0
+            ? `${selectedLangCodes.length} 语种 · ${resolution}`
+            : resolution}
+        </span>
+      </div>
+
+      <div className="lg:flex-1 lg:overflow-y-auto px-4 py-4 space-y-5">
         {/* 1. Single Source Image Card */}
         <section>
           <div className="flex items-center justify-between mb-2">
@@ -291,9 +306,9 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
 
           {/* Resolution - dynamically rendered based on active model capabilities */}
           <div className="flex items-center justify-between gap-3">
-            <span className="text-[13px] text-[#3F3F46] font-medium">分辨率</span>
+            <span className="text-[13px] text-[#3F3F46] font-medium shrink-0">分辨率</span>
             <div
-              className="grid gap-1 p-1 rounded-lg bg-[#F4F4F2] w-[196px]"
+              className="grid gap-1 p-1 rounded-lg bg-[#F4F4F2] flex-1 max-w-[192px]"
               style={{
                 gridTemplateColumns: `repeat(${Math.max(supportedResolutions.length, 1)}, minmax(0, 1fr))`,
               }}
@@ -320,8 +335,8 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
 
           {/* Variants per pair */}
           <div className="flex items-center justify-between gap-3">
-            <span className="text-[13px] text-[#3F3F46] font-medium">单语种张数</span>
-            <div className="grid grid-cols-4 gap-1 p-1 rounded-lg bg-[#F4F4F2] w-[196px]">
+            <span className="text-[13px] text-[#3F3F46] font-medium shrink-0">单语种张数</span>
+            <div className="grid grid-cols-4 gap-1 p-1 rounded-lg bg-[#F4F4F2] flex-1 max-w-[192px]">
               {[1, 2, 3, 4].map((n) => {
                 const active = countPerPair === n;
                 return (

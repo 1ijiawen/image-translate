@@ -56,11 +56,13 @@
   background-position: 0 0, 0 8px, 8px -8px, -8px 0;
 }
 
-/* Refined studio dot-grid canvas background */
+/* Refined studio architectural grid canvas background */
 .studio-dot-grid {
   background-color: #f4f4f2;
-  background-image: radial-gradient(rgba(24, 24, 27, 0.12) 1px, transparent 1px);
-  background-size: 20px 20px;
+  background-image:
+    linear-gradient(to right, rgba(24, 24, 27, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(24, 24, 27, 0.045) 1px, transparent 1px);
+  background-size: 24px 24px;
 }
 
 /* Purposeful studio dialog entrance */

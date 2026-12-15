@@ -33,11 +33,11 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/35 backdrop-blur-[1px] flex justify-end"
+      className="fixed inset-0 z-50 bg-black/35 backdrop-blur-[1px] flex justify-start"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-md bg-white h-full shadow-2xl flex flex-col border-l border-[#E5E5E0]"
+        className="w-full max-w-sm bg-white h-full shadow-2xl flex flex-col border-r border-[#E5E5E0]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="px-5 py-3.5 border-b border-[#EFEFEC] flex items-center justify-between">
