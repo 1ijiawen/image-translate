@@ -24,11 +24,17 @@ export interface TranslationResultItem {
   sourceImageId: string;
   sourceImageName: string;
   sourceDataUri: string;
+  sourceWidth?: number;
+  sourceHeight?: number;
   language: LanguageItem;
   variantIndex: number;
   resolution: ResolutionTier;
   status: 'queued' | 'loading' | 'success' | 'error';
   outputUrl?: string;
+  outputWidth?: number;
+  outputHeight?: number;
+  rawOutputWidth?: number;
+  rawOutputHeight?: number;
   remoteUrl?: string;
   prompt?: string;
   model?: string;
@@ -145,6 +151,10 @@ export interface HistoryTask {
     variantIndex: number;
     resolution: ResolutionTier;
     outputUrl: string;
+    outputWidth?: number;
+    outputHeight?: number;
+    rawOutputWidth?: number;
+    rawOutputHeight?: number;
     prompt?: string;
     model?: string;
     durationMs?: number;

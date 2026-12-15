@@ -43,9 +43,17 @@ function classifyOpenAIModel(raw) {
   };
 }
 
-function resolveOpenAISize(resolution) {
+function resolveOpenAISize(resolution, sourceWidth = 0, sourceHeight = 0) {
   // GPT Image supports '1024x1024', '1536x1024', '1024x1536', 'auto'
-  if (resolution === '1.5K') return '1536x1024';
+  if (resolution === '1.5K') {
+    if (sourceWidth > 0 && sourceHeight > 0) {
+      const ratio = sourceWidth / sourceHeight;
+      if (ratio < 0.85) return '1024x1536';
+      if (ratio > 1.15) return '1536x1024';
+      return '1024x1024';
+    }
+    return '1536x1024';
+  }
   return 'auto';
 }
 
@@ -56,6 +64,8 @@ export async function translateImageWithOpenAI({
   imageDataUri,
   targetLanguage,
   resolution = '1K',
+  sourceWidth = 0,
+  sourceHeight = 0,
   keepWords = '',
   customPrompt = '',
 }) {
@@ -82,7 +92,7 @@ export async function translateImageWithOpenAI({
   const form = new FormData();
   form.append('model', resolvedImageModel);
   form.append('prompt', prompt);
-  form.append('size', resolveOpenAISize(resolution));
+  form.append('size', resolveOpenAISize(resolution, sourceWidth, sourceHeight));
   form.append('image', new Blob([buffer], { type: mimeType }), `source.${ext}`);
 
   const endpoint = `${resolvedBaseUrl}/images/edits`;

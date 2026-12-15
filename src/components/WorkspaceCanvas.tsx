@@ -462,8 +462,24 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                       </span>
                     )}
                   </div>
-                  <div className="flex items-center gap-1.5 shrink-0 text-[11px] font-mono text-[#71717A]">
-                    <span>{item.resolution}</span>
+                  <div className="flex items-center gap-1.5 shrink-0 text-[11px] font-mono tabular-nums text-[#71717A]">
+                    {item.outputWidth && item.outputHeight ? (
+                      <span
+                        title={
+                          item.rawOutputWidth &&
+                          item.rawOutputHeight &&
+                          (item.rawOutputWidth !== item.outputWidth ||
+                            item.rawOutputHeight !== item.outputHeight)
+                            ? `已对齐至原图尺寸 ${item.outputWidth}×${item.outputHeight}（模型原始输出 ${item.rawOutputWidth}×${item.rawOutputHeight}）`
+                            : `输出尺寸 ${item.outputWidth}×${item.outputHeight}`
+                        }
+                        className="px-1.5 py-0.2 rounded bg-teal-50/80 text-[#0F766E] font-medium"
+                      >
+                        {item.outputWidth}×{item.outputHeight}
+                      </span>
+                    ) : (
+                      <span>{item.resolution}</span>
+                    )}
                     {item.durationMs && (
                       <span className="inline-flex items-center gap-0.5">
                         · <Clock className="w-3 h-3" />
@@ -654,7 +670,10 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                 <span className="text-[13.5px] font-semibold text-[#18181B] shrink-0">
                   {lightboxItem.language.name} ({lightboxItem.language.nativeName})
                 </span>
-                <span className="text-[12px] font-mono text-[#71717A] truncate">
+                <span className="text-[12px] font-mono tabular-nums text-[#71717A] truncate">
+                  {lightboxItem.outputWidth && lightboxItem.outputHeight
+                    ? `${lightboxItem.outputWidth}×${lightboxItem.outputHeight} · `
+                    : ''}
                   {lightboxItem.resolution} · {lightboxItem.model}
                 </span>
               </div>

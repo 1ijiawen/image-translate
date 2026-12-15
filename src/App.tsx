@@ -29,6 +29,11 @@ import {
   deleteHistoryTask,
   clearAllHistoryTasks,
 } from './utils/historyDb';
+import {
+  alignImageToExactSize,
+  measureImageDataUri,
+  type SizeFitMode,
+} from './utils/imageResize';
 import { TopNav } from './components/TopNav';
 import { HistorySidebar } from './components/HistorySidebar';
 import { ControlPanel } from './components/ControlPanel';
@@ -209,6 +214,8 @@ export function App() {
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
   const [selectedLangCodes, setSelectedLangCodes] = useState<string[]>([]);
   const [resolution, setResolution] = useState<ResolutionTier>('1K');
+  const [matchSourceSize, setMatchSourceSize] = useState<boolean>(true);
+  const [sizeFitMode, setSizeFitMode] = useState<SizeFitMode>('contain-stretch');
   const [countPerPair, setCountPerPair] = useState<number>(1);
   const [keepWords, setKeepWords] = useState<string>('');
   const [customPrompt, setCustomPrompt] = useState<string>('');
@@ -521,6 +528,9 @@ export function App() {
         prev.map((r) => (r.id === item.id ? { ...r, status: 'loading', error: undefined } : r))
       );
 
+      const targetWidth = item.sourceWidth || sourceImage?.width || 0;
+      const targetHeight = item.sourceHeight || sourceImage?.height || 0;
+
       try {
         const res = await fetch('/api/translate-image', {
           method: 'POST',
@@ -533,6 +543,8 @@ export function App() {
             imageDataUri: item.sourceDataUri,
             targetLanguage: item.language,
             resolution: item.resolution,
+            sourceWidth: targetWidth,
+            sourceHeight: targetHeight,
             watermark: false,
             keepWords,
             customPrompt,
@@ -544,10 +556,42 @@ export function App() {
           throw new Error(data?.error || `HTTP ${res.status}`);
         }
 
+        let finalOutputUrl: string = data.outputUrl;
+        let outputWidth: number | undefined;
+        let outputHeight: number | undefined;
+        let rawOutputWidth: number | undefined;
+        let rawOutputHeight: number | undefined;
+
+        if (matchSourceSize && targetWidth > 0 && targetHeight > 0) {
+          const aligned = await alignImageToExactSize(
+            data.outputUrl,
+            targetWidth,
+            targetHeight,
+            sizeFitMode
+          );
+          finalOutputUrl = aligned.dataUri;
+          outputWidth = aligned.width;
+          outputHeight = aligned.height;
+          rawOutputWidth = aligned.rawWidth;
+          rawOutputHeight = aligned.rawHeight;
+        } else {
+          const measured = await measureImageDataUri(data.outputUrl);
+          if (measured.width > 0 && measured.height > 0) {
+            outputWidth = measured.width;
+            outputHeight = measured.height;
+            rawOutputWidth = measured.width;
+            rawOutputHeight = measured.height;
+          }
+        }
+
         const updated: TranslationResultItem = {
           ...item,
           status: 'success',
-          outputUrl: data.outputUrl,
+          outputUrl: finalOutputUrl,
+          outputWidth,
+          outputHeight,
+          rawOutputWidth,
+          rawOutputHeight,
           remoteUrl: data.remoteUrl,
           prompt: data.prompt,
           model: data.model || effectiveImageModel,
@@ -592,7 +636,7 @@ export function App() {
         return failed;
       }
     },
-    [settings, effectiveImageModel, keepWords, customPrompt]
+    [settings, effectiveImageModel, keepWords, customPrompt, sourceImage, matchSourceSize, sizeFitMode]
   );
 
   const persistProjectHistory = useCallback(
@@ -631,6 +675,10 @@ export function App() {
           variantIndex: s.variantIndex,
           resolution: s.resolution,
           outputUrl: s.outputUrl!,
+          outputWidth: s.outputWidth,
+          outputHeight: s.outputHeight,
+          rawOutputWidth: s.rawOutputWidth,
+          rawOutputHeight: s.rawOutputHeight,
           prompt: s.prompt,
           model: s.model,
           durationMs: s.durationMs,
@@ -710,6 +758,8 @@ export function App() {
           sourceImageId: sourceImage.id,
           sourceImageName: sourceImage.name,
           sourceDataUri: sourceImage.dataUri,
+          sourceWidth: sourceImage.width,
+          sourceHeight: sourceImage.height,
           language: lang,
           variantIndex: existingMaxVariant + v,
           resolution,
@@ -828,6 +878,8 @@ export function App() {
     const restoredResults: TranslationResultItem[] = task.results.map((r) => ({
       ...r,
       sourceDataUri: rawSourceUri,
+      sourceWidth: resolvedSource?.width,
+      sourceHeight: resolvedSource?.height,
       status: 'success',
       createdAt: task.createdAt,
     }));
@@ -917,6 +969,10 @@ export function App() {
           resolution={resolution}
           supportedResolutions={supportedResolutions}
           onResolutionChange={setResolution}
+          matchSourceSize={matchSourceSize}
+          onMatchSourceSizeChange={setMatchSourceSize}
+          sizeFitMode={sizeFitMode}
+          onSizeFitModeChange={setSizeFitMode}
           countPerPair={countPerPair}
           onCountPerPairChange={setCountPerPair}
           keepWords={keepWords}

@@ -9,6 +9,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import type { ResolutionTier, UploadedImage } from '../types';
+import type { SizeFitMode } from '../utils/imageResize';
 import {
   PRIMARY_LANGUAGES,
   MORE_LANGUAGES,
@@ -28,6 +29,10 @@ interface ControlPanelProps {
   resolution: ResolutionTier;
   supportedResolutions: ResolutionTier[];
   onResolutionChange: (res: ResolutionTier) => void;
+  matchSourceSize: boolean;
+  onMatchSourceSizeChange: (val: boolean) => void;
+  sizeFitMode: SizeFitMode;
+  onSizeFitModeChange: (mode: SizeFitMode) => void;
   countPerPair: number;
   onCountPerPairChange: (n: number) => void;
   keepWords: string;
@@ -53,6 +58,10 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
   resolution,
   supportedResolutions,
   onResolutionChange,
+  matchSourceSize,
+  onMatchSourceSizeChange,
+  sizeFitMode,
+  onSizeFitModeChange,
   countPerPair,
   onCountPerPairChange,
   keepWords,
@@ -355,6 +364,93 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                 );
               })}
             </div>
+          </div>
+
+          {/* Exact Source Dimension Lock (ideal for App Store screenshots) */}
+          <div className="rounded-xl border border-[#EAEAE5] bg-[#FAFAF8] p-2.5 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-[12.5px] font-medium text-[#18181B]">
+                  与原图同尺寸输出
+                </div>
+                <div className="text-[11px] font-mono tabular-nums text-[#71717A] mt-0.5 truncate">
+                  {sourceImage && sourceImage.width > 0 && sourceImage.height > 0
+                    ? matchSourceSize
+                      ? `精确锁定 ${sourceImage.width} × ${sourceImage.height} px`
+                      : `原图 ${sourceImage.width} × ${sourceImage.height} px`
+                    : '自动对齐至原图精确像素'}
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={matchSourceSize}
+                onClick={() => onMatchSourceSizeChange(!matchSourceSize)}
+                className={`relative inline-flex h-5 w-9 shrink-0 rounded-full border-2 border-transparent transition-colors cursor-pointer ${
+                  matchSourceSize ? 'bg-[#0F766E]' : 'bg-[#D4D4CE]'
+                }`}
+              >
+                <span
+                  className={`pointer-events-none inline-block h-4 w-4 rounded-full bg-white shadow-xs transition-transform ${
+                    matchSourceSize ? 'translate-x-4' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
+
+            {matchSourceSize && (
+              <div className="pt-2 border-t border-[#EAEAE5] flex items-center justify-between gap-2">
+                <span
+                  className="text-[11.5px] text-[#52524E] shrink-0"
+                  title="当模型原始输出比例与原图有差异时的对齐方式"
+                >
+                  对齐方式
+                </span>
+                <div className="grid grid-cols-2 gap-1 p-0.5 rounded-lg bg-[#EFEFEC] w-[156px]">
+                  <button
+                    type="button"
+                    onClick={() => onSizeFitModeChange('contain-stretch')}
+                    title="保留画面全部内容不裁切边缘，适合文字贴边的应用截图"
+                    className={`py-1 rounded-md text-[11px] font-medium transition-all cursor-pointer ${
+                      sizeFitMode === 'contain-stretch'
+                        ? 'bg-white text-[#18181B] shadow-2xs'
+                        : 'text-[#71717A] hover:text-[#18181B]'
+                    }`}
+                  >
+                    完整保留
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onSizeFitModeChange('cover')}
+                    title="等比缩放后居中裁切，保证画面绝对不变形"
+                    className={`py-1 rounded-md text-[11px] font-medium transition-all cursor-pointer ${
+                      sizeFitMode === 'cover'
+                        ? 'bg-white text-[#18181B] shadow-2xs'
+                        : 'text-[#71717A] hover:text-[#18181B]'
+                    }`}
+                  >
+                    居中裁切
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {matchSourceSize &&
+              sourceImage &&
+              Math.max(sourceImage.width, sourceImage.height) >= 1800 &&
+              resolution === '1K' &&
+              supportedResolutions.includes('2K') && (
+                <div className="pt-1.5 border-t border-[#EAEAE5] flex items-center justify-between gap-2 text-[11px] text-amber-800">
+                  <span>原图分辨率较高，选 2K 更清晰</span>
+                  <button
+                    type="button"
+                    onClick={() => onResolutionChange('2K')}
+                    className="px-1.5 py-0.5 rounded bg-amber-100/80 hover:bg-amber-200/80 text-amber-900 font-semibold shrink-0 cursor-pointer"
+                  >
+                    切到 2K
+                  </button>
+                </div>
+              )}
           </div>
         </section>
 
