@@ -105,7 +105,35 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
   const [showPromptPanel, setShowPromptPanel] = useState(false);
   const [zipping, setZipping] = useState(false);
   const [stageDragging, setStageDragging] = useState(false);
-  const [modelMenuItemId, setModelMenuItemId] = useState<string | null>(null);
+  const [modelMenu, setModelMenu] = useState<{
+    key: string;
+    left: number;
+    width: number;
+    top?: number;
+    bottom?: number;
+  } | null>(null);
+
+  const toggleModelMenu = (
+    e: React.MouseEvent<HTMLButtonElement>,
+    key: string,
+    preferCenter = false
+  ) => {
+    e.stopPropagation();
+    if (modelMenu?.key === key) {
+      setModelMenu(null);
+      return;
+    }
+    const rect = e.currentTarget.getBoundingClientRect();
+    const width = Math.min(312, window.innerWidth - 24);
+    const rawLeft = preferCenter ? rect.left + rect.width / 2 - width / 2 : rect.right - width;
+    const left = Math.max(12, Math.min(rawLeft, window.innerWidth - width - 12));
+    const openUpward = rect.top > 260 || window.innerHeight - rect.bottom < 220;
+    setModelMenu(
+      openUpward
+        ? { key, left, width, bottom: window.innerHeight - rect.top + 6 }
+        : { key, left, width, top: rect.bottom + 6 }
+    );
+  };
 
   // Inline zoom & pan state for State 2 (pre-generation source preview)
   const [previewScale, setPreviewScale] = useState(1);
@@ -137,20 +165,24 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [lightboxItem]);
 
-  // Close per-card model picker on outside click or ESC
+  // Close per-card model picker on outside click, scroll, resize, or ESC
   useEffect(() => {
-    if (!modelMenuItemId) return;
-    const close = () => setModelMenuItemId(null);
+    if (!modelMenu) return;
+    const close = () => setModelMenu(null);
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setModelMenuItemId(null);
+      if (e.key === 'Escape') setModelMenu(null);
     };
     window.addEventListener('click', close);
+    window.addEventListener('scroll', close, true);
+    window.addEventListener('resize', close);
     window.addEventListener('keydown', onKeyDown);
     return () => {
       window.removeEventListener('click', close);
+      window.removeEventListener('scroll', close, true);
+      window.removeEventListener('resize', close);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [modelMenuItemId]);
+  }, [modelMenu]);
 
   const uniqueSources = useMemo(() => {
     const thumbById = new Map(sourceImages.map((s) => [s.id, s]));
@@ -573,17 +605,22 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
     item: TranslationResultItem,
     menuKey: string,
     title: string,
-    alignClass: string,
     badgeLabel: string
   ) => {
-    if (modelMenuItemId !== menuKey) return null;
+    if (!modelMenu || modelMenu.key !== menuKey) return null;
     return (
       <div
         onClick={(e) => e.stopPropagation()}
-        className={`absolute bottom-full ${alignClass} mb-1.5 w-64 rounded-xl bg-white border border-[#E2E2DC] shadow-xl p-1.5 z-30 text-left`}
+        style={{
+          left: modelMenu.left,
+          width: modelMenu.width,
+          top: modelMenu.top,
+          bottom: modelMenu.bottom,
+        }}
+        className="fixed rounded-xl bg-white border border-[#E2E2DC] shadow-2xl p-1.5 z-50 text-left"
       >
         <div className="px-2 py-1 text-[10.5px] font-medium text-[#71717A]">{title}</div>
-        <div className="max-h-52 overflow-y-auto space-y-0.5">
+        <div className="max-h-56 overflow-y-auto space-y-0.5">
           {availableModels.map((m) => {
             const insight = getModelInsight(providerId, m.id);
             const isCurrent = m.id === (item.model || activeImageModel);
@@ -592,17 +629,17 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                 key={m.id}
                 type="button"
                 onClick={() => {
-                  setModelMenuItemId(null);
+                  setModelMenu(null);
                   onRetryItem(item, m.id);
                 }}
                 className="w-full px-2 py-1.5 rounded-lg hover:bg-[#F4F4F2] flex items-center justify-between gap-2 text-left cursor-pointer"
               >
-                <div className="min-w-0">
-                  <div className="text-[11.5px] font-mono font-semibold text-[#18181B] truncate">
+                <div className="min-w-0 flex-1">
+                  <div className="text-[11.5px] font-mono font-semibold text-[#18181B] break-all leading-snug">
                     {m.id}
                   </div>
                   {insight && (
-                    <div className="text-[10px] text-[#71717A] truncate">
+                    <div className="text-[10px] text-[#71717A] truncate mt-0.5">
                       {insight.badge} · {insight.priceLabel}
                       {insight.ipmLabel ? ` · ${insight.ipmLabel}` : ''}
                     </div>
@@ -693,7 +730,9 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
               <img
                 src={item.sourceDataUri}
                 alt="processing"
-                className="absolute inset-0 w-full h-full object-cover opacity-15 blur-xs"
+                loading="lazy"
+                decoding="async"
+                className="absolute inset-0 w-full h-full object-cover opacity-15"
               />
               <div className="relative z-10 bg-white/95 px-5 py-3.5 rounded-xl shadow-sm border border-[#E5E5E0] flex flex-col items-center gap-2 max-w-[240px]">
                 <Loader2 className="w-5 h-5 text-[#0F766E] animate-spin" />
@@ -783,12 +822,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                       <div className="relative">
                         <button
                           type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setModelMenuItemId((prev) =>
-                              prev === `${item.id}:err` ? null : `${item.id}:err`
-                            );
-                          }}
+                          onClick={(e) => toggleModelMenu(e, `${item.id}:err`, true)}
                           className="px-2.5 py-1.5 rounded-lg border border-[#E5E5E0] bg-white hover:bg-[#F4F4F2] text-[#18181B] text-[12px] font-medium inline-flex items-center gap-1 cursor-pointer"
                         >
                           <Sparkles className="w-3 h-3 text-[#0F766E]" />
@@ -799,7 +833,6 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                           item,
                           `${item.id}:err`,
                           '选择模型单独重试此图',
-                          'left-1/2 -translate-x-1/2',
                           '当前'
                         )}
                       </div>
@@ -814,6 +847,8 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
               <img
                 src={item.outputUrl}
                 alt={item.language.name}
+                loading="lazy"
+                decoding="async"
                 onClick={() => {
                   setShowPromptPanel(false);
                   setLightboxItem(item);
@@ -837,23 +872,23 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
 
         {/* Card Footer */}
         <div className="px-3.5 py-2 border-t border-[#EFEFEC] bg-white flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 min-w-0">
+          <div className="flex items-center gap-1.5 min-w-0 flex-1">
             <span
               title={item.sourceImageName}
-              className="text-[11.5px] text-[#71717A] truncate max-w-[115px]"
+              className="text-[11.5px] text-[#71717A] truncate min-w-0"
             >
               {item.sourceImageName}
             </span>
             {item.model && (
               <span
                 title={`生成模型：${item.model}`}
-                className={`text-[10px] font-mono px-1.5 py-0.5 rounded truncate max-w-[110px] ${
+                className={`text-[10px] font-mono px-1.5 py-0.5 rounded shrink-0 ${
                   item.model !== activeImageModel
                     ? 'bg-indigo-50 text-indigo-700'
                     : 'bg-[#F4F4F2] text-[#71717A]'
                 }`}
               >
-                {item.model.replace(/^doubao-seedream-/, 'sr-').replace(/-\d{6}$/, '')}
+                {item.model.replace(/^doubao-seedream-/, '').replace(/-\d{6}$/, '')}
               </span>
             )}
           </div>
@@ -864,12 +899,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                   <div className="relative">
                     <button
                       type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setModelMenuItemId((prev) =>
-                          prev === `${item.id}:ok` ? null : `${item.id}:ok`
-                        );
-                      }}
+                      onClick={(e) => toggleModelMenu(e, `${item.id}:ok`, false)}
                       title="选择模型重绘此图"
                       className="px-1.5 py-1 rounded-md hover:bg-[#F4F4F2] text-[#52524E] hover:text-[#18181B] text-[11px] font-medium inline-flex items-center gap-0.5 transition-colors cursor-pointer"
                     >
@@ -880,7 +910,6 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                       item,
                       `${item.id}:ok`,
                       '选择模型重绘此图',
-                      'right-0',
                       '已用'
                     )}
                   </div>

@@ -12,10 +12,35 @@ export interface AlignedImageResult {
 function loadHtmlImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
-    img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error('无法解码生成图片以对齐尺寸'));
+    img.onload = () => {
+      img.onload = null;
+      img.onerror = null;
+      resolve(img);
+    };
+    img.onerror = () => {
+      img.onload = null;
+      img.onerror = null;
+      reject(new Error('无法解码生成图片以对齐尺寸'));
+    };
     img.src = src;
   });
+}
+
+let resizeQueue: Promise<void> = Promise.resolve();
+
+function runSerializedResize<T>(task: () => Promise<T>): Promise<T> {
+  const run = resizeQueue.then(task, task);
+  resizeQueue = run.then(
+    () => undefined,
+    () => undefined
+  );
+  return run;
+}
+
+function releaseCanvas(canvas: HTMLCanvasElement | null | undefined) {
+  if (!canvas) return;
+  canvas.width = 0;
+  canvas.height = 0;
 }
 
 /**
@@ -36,42 +61,54 @@ function resampleToCanvas(
   let curSy = sy;
   let curSw = sw;
   let curSh = sh;
+  const tempCanvases: HTMLCanvasElement[] = [];
 
-  // First extract crop region if needed, then step down progressively for large downscales
-  while (curSw / targetW > 2 || curSh / targetH > 2) {
-    const nextW = Math.max(targetW, Math.round(curSw / 2));
-    const nextH = Math.max(targetH, Math.round(curSh / 2));
-    const stepCanvas = document.createElement('canvas');
-    stepCanvas.width = nextW;
-    stepCanvas.height = nextH;
-    const stepCtx = stepCanvas.getContext('2d');
-    if (!stepCtx) break;
-    stepCtx.imageSmoothingEnabled = true;
-    stepCtx.imageSmoothingQuality = 'high';
-    stepCtx.drawImage(cur, curSx, curSy, curSw, curSh, 0, 0, nextW, nextH);
-    cur = stepCanvas;
-    curSx = 0;
-    curSy = 0;
-    curSw = nextW;
-    curSh = nextH;
+  try {
+    // First extract crop region if needed, then step down progressively for large downscales
+    while (curSw / targetW > 2 || curSh / targetH > 2) {
+      const nextW = Math.max(targetW, Math.round(curSw / 2));
+      const nextH = Math.max(targetH, Math.round(curSh / 2));
+      const stepCanvas = document.createElement('canvas');
+      stepCanvas.width = nextW;
+      stepCanvas.height = nextH;
+      const stepCtx = stepCanvas.getContext('2d');
+      if (!stepCtx) {
+        releaseCanvas(stepCanvas);
+        break;
+      }
+      stepCtx.imageSmoothingEnabled = true;
+      stepCtx.imageSmoothingQuality = 'high';
+      stepCtx.drawImage(cur, curSx, curSy, curSw, curSh, 0, 0, nextW, nextH);
+      tempCanvases.push(stepCanvas);
+      cur = stepCanvas;
+      curSx = 0;
+      curSy = 0;
+      curSw = nextW;
+      curSh = nextH;
+    }
+
+    const outCanvas = document.createElement('canvas');
+    outCanvas.width = targetW;
+    outCanvas.height = targetH;
+    const ctx = outCanvas.getContext('2d');
+    if (!ctx) {
+      releaseCanvas(outCanvas);
+      throw new Error('浏览器不支持 Canvas 2D 图像处理');
+    }
+
+    // Opaque white fill ensures zero transparent pixels (App Store Connect rejects alpha transparency)
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, targetW, targetH);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(cur, curSx, curSy, curSw, curSh, 0, 0, targetW, targetH);
+
+    return outCanvas;
+  } finally {
+    for (const c of tempCanvases) {
+      releaseCanvas(c);
+    }
   }
-
-  const outCanvas = document.createElement('canvas');
-  outCanvas.width = targetW;
-  outCanvas.height = targetH;
-  const ctx = outCanvas.getContext('2d');
-  if (!ctx) {
-    throw new Error('浏览器不支持 Canvas 2D 图像处理');
-  }
-
-  // Opaque white fill ensures zero transparent pixels (App Store Connect rejects alpha transparency)
-  ctx.fillStyle = '#FFFFFF';
-  ctx.fillRect(0, 0, targetW, targetH);
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(cur, curSx, curSy, curSw, curSh, 0, 0, targetW, targetH);
-
-  return outCanvas;
 }
 
 /**
@@ -210,52 +247,57 @@ export async function alignImageToExactSize(
   targetHeight: number,
   fitMode: SizeFitMode = 'contain-stretch'
 ): Promise<AlignedImageResult> {
-  const img = await loadHtmlImage(imageDataUri);
-  const rawWidth = img.naturalWidth;
-  const rawHeight = img.naturalHeight;
+  return runSerializedResize(async () => {
+    const img = await loadHtmlImage(imageDataUri);
+    const rawWidth = img.naturalWidth;
+    const rawHeight = img.naturalHeight;
 
-  if (!targetWidth || !targetHeight || targetWidth <= 0 || targetHeight <= 0) {
-    return {
-      dataUri: imageDataUri,
-      width: rawWidth,
-      height: rawHeight,
-      rawWidth,
-      rawHeight,
-      aligned: false,
-    };
-  }
+    if (!targetWidth || !targetHeight || targetWidth <= 0 || targetHeight <= 0) {
+      return {
+        dataUri: imageDataUri,
+        width: rawWidth,
+        height: rawHeight,
+        rawWidth,
+        rawHeight,
+        aligned: false,
+      };
+    }
 
-  let sx = 0;
-  let sy = 0;
-  let sw = rawWidth;
-  let sh = rawHeight;
+    let sx = 0;
+    let sy = 0;
+    let sw = rawWidth;
+    let sh = rawHeight;
 
-  if (fitMode === 'cover') {
-    const rawRatio = rawWidth / rawHeight;
-    const targetRatio = targetWidth / targetHeight;
-    const ratioDelta = Math.abs(rawRatio - targetRatio) / targetRatio;
-    if (ratioDelta > 0.015) {
-      if (rawRatio > targetRatio) {
-        // Generated image is wider than target: crop left & right symmetrically
-        sw = Math.round(rawHeight * targetRatio);
-        sx = Math.round((rawWidth - sw) / 2);
-      } else {
-        // Generated image is taller than target: crop top & bottom symmetrically
-        sh = Math.round(rawWidth / targetRatio);
-        sy = Math.round((rawHeight - sh) / 2);
+    if (fitMode === 'cover') {
+      const rawRatio = rawWidth / rawHeight;
+      const targetRatio = targetWidth / targetHeight;
+      const ratioDelta = Math.abs(rawRatio - targetRatio) / targetRatio;
+      if (ratioDelta > 0.015) {
+        if (rawRatio > targetRatio) {
+          // Generated image is wider than target: crop left & right symmetrically
+          sw = Math.round(rawHeight * targetRatio);
+          sx = Math.round((rawWidth - sw) / 2);
+        } else {
+          // Generated image is taller than target: crop top & bottom symmetrically
+          sh = Math.round(rawWidth / targetRatio);
+          sy = Math.round((rawHeight - sh) / 2);
+        }
       }
     }
-  }
 
-  const outCanvas = resampleToCanvas(img, sx, sy, sw, sh, targetWidth, targetHeight);
-  const outDataUri = await canvasToOpaqueRgbPngDataUri(outCanvas);
-
-  return {
-    dataUri: outDataUri,
-    width: targetWidth,
-    height: targetHeight,
-    rawWidth,
-    rawHeight,
-    aligned: rawWidth !== targetWidth || rawHeight !== targetHeight,
-  };
+    const outCanvas = resampleToCanvas(img, sx, sy, sw, sh, targetWidth, targetHeight);
+    try {
+      const outDataUri = await canvasToOpaqueRgbPngDataUri(outCanvas);
+      return {
+        dataUri: outDataUri,
+        width: targetWidth,
+        height: targetHeight,
+        rawWidth,
+        rawHeight,
+        aligned: rawWidth !== targetWidth || rawHeight !== targetHeight,
+      };
+    } finally {
+      releaseCanvas(outCanvas);
+    }
+  });
 }

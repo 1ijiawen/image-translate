@@ -155,7 +155,7 @@ export interface HistoryTask {
     id: string;
     name: string;
     thumb: string;
-    dataUri: string;
+    dataUri?: string;
     width: number;
     height: number;
   }>;
@@ -169,7 +169,9 @@ export interface HistoryTask {
     language: LanguageItem;
     variantIndex: number;
     resolution: ResolutionTier;
-    outputUrl: string;
+    status?: 'queued' | 'loading' | 'success' | 'error';
+    error?: string;
+    outputUrl?: string;
     outputWidth?: number;
     outputHeight?: number;
     rawOutputWidth?: number;

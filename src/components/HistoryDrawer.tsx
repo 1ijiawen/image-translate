@@ -203,6 +203,18 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
                           minute: '2-digit',
                         })}
                         · {task.resolution}
+                        {(() => {
+                          const total = task.results?.length || 0;
+                          const ok = (task.results || []).filter(
+                            (r) => !r.status || r.status === 'success'
+                          ).length;
+                          const unfinished = Math.max(0, total - ok);
+                          return unfinished > 0 ? (
+                            <span className="text-rose-600">
+                              · {ok}/{total} ({unfinished}未完成)
+                            </span>
+                          ) : null;
+                        })()}
                       </span>
 
                       <button

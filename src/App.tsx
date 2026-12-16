@@ -31,9 +31,12 @@ import { MAX_SELECTED_LANGUAGES, findLanguageByCode } from './data/languages';
 import type { SampleImageItem } from './data/sampleImages';
 import {
   getAllHistoryTasks,
-  saveHistoryTask,
+  getHistoryTaskById,
+  saveHistoryTaskMeta,
+  saveHistoryResultAndMeta,
   deleteHistoryTask,
   clearAllHistoryTasks,
+  type SaveHistoryResult,
 } from './utils/historyDb';
 import {
   alignImageToExactSize,
@@ -962,7 +965,11 @@ export function App() {
           model: data.model || modelToUse,
           durationMs: data.durationMs,
         };
-        setResults((prev) => prev.map((r) => (r.id === item.id ? updated : r)));
+        setResults((prev) => {
+          const next = prev.map((r) => (r.id === item.id ? updated : r));
+          resultsRef.current = next;
+          return next;
+        });
         return updated;
       } catch (err) {
         const msg = err instanceof Error ? err.message : '翻译请求失败';
@@ -998,7 +1005,11 @@ export function App() {
           status: 'error',
           error: msg,
         };
-        setResults((prev) => prev.map((r) => (r.id === item.id ? failed : r)));
+        setResults((prev) => {
+          const next = prev.map((r) => (r.id === item.id ? failed : r));
+          resultsRef.current = next;
+          return next;
+        });
         return failed;
       }
     },
@@ -1014,7 +1025,29 @@ export function App() {
     ]
   );
 
-  const persistProjectHistory = useCallback(
+  const handleHistorySaveResult = useCallback(
+    (taskId: string, saveRes: SaveHistoryResult) => {
+      setHistoryItems(saveRes.items);
+      if (storageNoticedTaskRef.current !== taskId) {
+        if (saveRes.prunedForQuotaCount > 0) {
+          storageNoticedTaskRef.current = taskId;
+          showToast(
+            `浏览器本地存储空间不足，已自动清理 ${saveRes.prunedForQuotaCount} 条最早的历史记录，建议生成后及时打包下载`,
+            'info'
+          );
+        } else if (saveRes.prunedForLimitCount > 0) {
+          storageNoticedTaskRef.current = taskId;
+          showToast(
+            `本地历史已达上限（30 条），已自动清理 ${saveRes.prunedForLimitCount} 条最早记录`,
+            'info'
+          );
+        }
+      }
+    },
+    [showToast]
+  );
+
+  const buildHistoryMeta = useCallback(
     async (
       taskId: string,
       allResults: TranslationResultItem[],
@@ -1022,14 +1055,13 @@ export function App() {
       taskMode: TranslationMode,
       createdAtOverride?: number,
       cachedThumbs?: Map<string, string>
-    ) => {
-      const succeeded = allResults.filter((i) => i && i.status === 'success' && i.outputUrl);
-      if (succeeded.length === 0 || srcImages.length === 0) return;
+    ): Promise<HistoryTask | null> => {
+      if (allResults.length === 0 || srcImages.length === 0) return null;
 
       const langMap = new Map<string, TranslationResultItem['language']>();
-      for (const s of succeeded) {
-        if (!langMap.has(s.language.code)) {
-          langMap.set(s.language.code, s.language);
+      for (const r of allResults) {
+        if (r?.language && !langMap.has(r.language.code)) {
+          langMap.set(r.language.code, r.language);
         }
       }
 
@@ -1038,20 +1070,18 @@ export function App() {
           id: img.id,
           name: img.name,
           thumb: cachedThumbs?.get(img.id) || (await createThumbDataUri(img.dataUri)),
-          dataUri: img.dataUri,
           width: img.width,
           height: img.height,
         }))
       );
       const primary = persistedSources[0];
-      const historyEntry: HistoryTask = {
+      return {
         id: taskId,
         createdAt: createdAtOverride || Date.now(),
         mode: taskMode,
         model: effectiveImageModel,
         resolution,
         sourceThumb: primary.thumb,
-        sourceDataUri: primary.dataUri,
         sourceName:
           persistedSources.length > 1
             ? `${primary.name} 等 ${persistedSources.length} 张`
@@ -1060,43 +1090,54 @@ export function App() {
         keepWords,
         customPrompt,
         languages: Array.from(langMap.values()),
-        results: succeeded.map((s) => ({
+        results: allResults.map((s) => ({
           id: s.id,
           sourceImageId: s.sourceImageId,
           sourceImageName: s.sourceImageName,
           language: s.language,
           variantIndex: s.variantIndex,
           resolution: s.resolution,
-          outputUrl: s.outputUrl!,
+          status: s.status,
+          error: s.error,
           outputWidth: s.outputWidth,
           outputHeight: s.outputHeight,
           rawOutputWidth: s.rawOutputWidth,
           rawOutputHeight: s.rawOutputHeight,
-          prompt: s.prompt,
           model: s.model,
           durationMs: s.durationMs,
         })),
       };
+    },
+    [effectiveImageModel, resolution, keepWords, customPrompt]
+  );
 
+  const persistTaskSnapshot = useCallback(
+    async (
+      taskId: string,
+      allResults: TranslationResultItem[],
+      srcImages: UploadedImage[],
+      taskMode: TranslationMode,
+      createdAtOverride?: number,
+      cachedThumbs?: Map<string, string>,
+      includeSourceBlobs = false
+    ) => {
+      const meta = await buildHistoryMeta(
+        taskId,
+        allResults,
+        srcImages,
+        taskMode,
+        createdAtOverride,
+        cachedThumbs
+      );
+      if (!meta) return;
       try {
-        const { items, prunedForQuotaCount, prunedForLimitCount } =
-          await saveHistoryTask(historyEntry);
-        setHistoryItems(items);
-        if (storageNoticedTaskRef.current !== taskId) {
-          if (prunedForQuotaCount > 0) {
-            storageNoticedTaskRef.current = taskId;
-            showToast(
-              `浏览器本地存储空间不足，已自动清理 ${prunedForQuotaCount} 条最早的历史记录，建议生成后及时打包下载`,
-              'info'
-            );
-          } else if (prunedForLimitCount > 0) {
-            storageNoticedTaskRef.current = taskId;
-            showToast(
-              `本地历史已达上限（30 条），已自动清理 ${prunedForLimitCount} 条最早记录`,
-              'info'
-            );
-          }
-        }
+        const res = await saveHistoryTaskMeta(
+          meta,
+          includeSourceBlobs
+            ? srcImages.map((img) => ({ id: img.id, dataUri: img.dataUri }))
+            : undefined
+        );
+        handleHistorySaveResult(taskId, res);
       } catch {
         if (storageNoticedTaskRef.current !== taskId) {
           storageNoticedTaskRef.current = taskId;
@@ -1107,7 +1148,51 @@ export function App() {
         }
       }
     },
-    [effectiveImageModel, resolution, keepWords, customPrompt, showToast]
+    [buildHistoryMeta, handleHistorySaveResult, showToast]
+  );
+
+  const persistSingleResult = useCallback(
+    async (
+      taskId: string,
+      doneItem: TranslationResultItem,
+      allResults: TranslationResultItem[],
+      srcImages: UploadedImage[],
+      taskMode: TranslationMode,
+      createdAtOverride?: number,
+      cachedThumbs?: Map<string, string>
+    ) => {
+      const meta = await buildHistoryMeta(
+        taskId,
+        allResults,
+        srcImages,
+        taskMode,
+        createdAtOverride,
+        cachedThumbs
+      );
+      if (!meta) return;
+      try {
+        const res = await saveHistoryResultAndMeta(
+          meta,
+          doneItem.status === 'success' && doneItem.outputUrl
+            ? {
+                resultId: doneItem.id,
+                outputUrl: doneItem.outputUrl,
+                prompt: doneItem.prompt,
+              }
+            : undefined
+        );
+        handleHistorySaveResult(taskId, res);
+      } catch {
+        if (storageNoticedTaskRef.current !== taskId) {
+          storageNoticedTaskRef.current = taskId;
+          showToast(
+            '当前批次超出浏览器本地存储上限，无法写入历史记录，请生成后直接点击「打包下载」保存',
+            'error'
+          );
+        }
+      }
+    },
+    [buildHistoryMeta, handleHistorySaveResult, showToast]
   );
 
   const runBatchQueue = useCallback(
@@ -1118,6 +1203,7 @@ export function App() {
       targetSources,
       effectiveMode,
       progressVerb = '生成中',
+      saveSourceBlobs = false,
     }: {
       itemsToRun: TranslationResultItem[];
       taskId: string;
@@ -1125,6 +1211,7 @@ export function App() {
       targetSources: UploadedImage[];
       effectiveMode: TranslationMode;
       progressVerb?: string;
+      saveSourceBlobs?: boolean;
     }) => {
       setIsGenerating(true);
       let completedCount = 0;
@@ -1135,6 +1222,18 @@ export function App() {
         targetSources.map(async (img) => {
           thumbCache.set(img.id, await createThumbDataUri(img.dataUri));
         })
+      );
+
+      // Persist initial queued project snapshot (and source blobs once) before workers start,
+      // so any crash/refresh mid-batch still preserves all pending/failed/completed items.
+      await persistTaskSnapshot(
+        taskId,
+        resultsRef.current,
+        targetSources,
+        effectiveMode,
+        taskCreatedAt,
+        thumbCache,
+        saveSourceBlobs
       );
 
       const concurrency = Math.max(1, Math.min(4, settings.concurrency || 2));
@@ -1151,18 +1250,17 @@ export function App() {
           completedCount++;
           setProgressText(`${progressVerb} ${completedCount}/${itemsToRun.length}`);
 
-          if (done.status === 'success' && done.outputUrl) {
-            persistChain = persistChain.then(() =>
-              persistProjectHistory(
-                taskId,
-                resultsRef.current,
-                targetSources,
-                effectiveMode,
-                taskCreatedAt,
-                thumbCache
-              )
-            );
-          }
+          persistChain = persistChain.then(() =>
+            persistSingleResult(
+              taskId,
+              done,
+              resultsRef.current,
+              targetSources,
+              effectiveMode,
+              taskCreatedAt,
+              thumbCache
+            )
+          );
         }
       };
 
@@ -1175,7 +1273,7 @@ export function App() {
       setProgressText('');
       return finishedItems;
     },
-    [settings.concurrency, translateSingleItem, persistProjectHistory]
+    [settings.concurrency, translateSingleItem, persistTaskSnapshot, persistSingleResult]
   );
 
   const handleGenerate = async () => {
@@ -1267,7 +1365,9 @@ export function App() {
       }
     }
 
-    setResults((prev) => [...prev, ...queue]);
+    const nextAll = [...resultsRef.current, ...queue];
+    resultsRef.current = nextAll;
+    setResults(nextAll);
     const finishedItems = await runBatchQueue({
       itemsToRun: queue,
       taskId,
@@ -1275,6 +1375,7 @@ export function App() {
       targetSources,
       effectiveMode,
       progressVerb: '生成中',
+      saveSourceBlobs: true,
     });
 
     const newlySucceeded = finishedItems.filter((i) => i && i.status === 'success' && i.outputUrl);
@@ -1309,9 +1410,11 @@ export function App() {
       effectiveMode === 'many-to-one' ? sourceImages : sourceImages.slice(0, 1);
 
     const failedIds = new Set(failedItems.map((f) => f.id));
-    setResults((prev) =>
-      prev.map((r) => (failedIds.has(r.id) ? { ...r, status: 'queued', error: undefined } : r))
+    const nextQueued = resultsRef.current.map((r) =>
+      failedIds.has(r.id) ? { ...r, status: 'queued' as const, error: undefined } : r
     );
+    resultsRef.current = nextQueued;
+    setResults(nextQueued);
 
     const finishedItems = await runBatchQueue({
       itemsToRun: failedItems,
@@ -1341,24 +1444,26 @@ export function App() {
       return;
     }
     const done = await translateSingleItem(item, modelOverride);
-    if (done.status === 'success' && sourceImages.length > 0) {
+    if (sourceImages.length > 0) {
       const taskId = activeTaskId || `task_${Date.now()}`;
       if (!activeTaskId) setActiveTaskId(taskId);
       const updatedAll = resultsRef.current.map((r) => (r.id === item.id ? done : r));
+      resultsRef.current = updatedAll;
       const existingHistoryItem = historyItems.find((h) => h.id === taskId);
       const effectiveMode: TranslationMode =
         mode === 'many-to-one' && sourceImages.length === 1 ? 'one-to-many' : mode;
       if (effectiveMode !== mode) {
         setMode(effectiveMode);
       }
-      await persistProjectHistory(
+      await persistSingleResult(
         taskId,
+        done,
         updatedAll,
         sourceImages,
         effectiveMode,
         existingHistoryItem?.createdAt
       );
-      if (modelOverride && modelOverride !== effectiveImageModel) {
+      if (done.status === 'success' && modelOverride && modelOverride !== effectiveImageModel) {
         showToast(`已使用 ${modelOverride} 重绘完成`, 'success');
       }
     }
@@ -1381,8 +1486,10 @@ export function App() {
     resetWorkspace();
   };
 
-  const handleRestoreHistoryTask = async (task: HistoryTask) => {
+  const handleRestoreHistoryTask = async (summaryTask: HistoryTask) => {
     if (isGenerating) return;
+
+    const task = (await getHistoryTaskById(summaryTask.id).catch(() => null)) || summaryTask;
 
     const restoredSources: UploadedImage[] = [];
     if (Array.isArray(task.sourceImages) && task.sourceImages.length > 0) {
@@ -1447,16 +1554,33 @@ export function App() {
     const fallbackSrc = restoredSources[0];
     const restoredResults: TranslationResultItem[] = task.results.map((r) => {
       const matched = sourceMap.get(r.sourceImageId) || fallbackSrc;
+      const rawStatus = r.status;
+      let status: TranslationResultItem['status'];
+      let error = r.error;
+      if (rawStatus === 'success') {
+        status = r.outputUrl ? 'success' : 'error';
+        if (!r.outputUrl && !error) error = '本地缓存图片缺失，可点击重试';
+      } else if (rawStatus === 'error') {
+        status = 'error';
+        error = error || '生成失败';
+      } else if (rawStatus === 'queued' || rawStatus === 'loading') {
+        status = 'error';
+        error = '页面刷新或中断，未完成生成，可点击重试';
+      } else {
+        status = r.outputUrl ? 'success' : 'error';
+      }
       return {
         ...r,
         sourceImageId: matched?.id || r.sourceImageId,
         sourceDataUri: matched?.dataUri || '',
         sourceWidth: matched?.width,
         sourceHeight: matched?.height,
-        status: 'success',
+        status,
+        error,
         createdAt: task.createdAt,
       };
     });
+    resultsRef.current = restoredResults;
     setResults(restoredResults);
     setSelectedLangCodes([]);
   };

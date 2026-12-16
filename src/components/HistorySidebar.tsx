@@ -184,6 +184,10 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
             const isActive = activeTaskId === task.id;
             const isConfirmingDelete = confirmDeleteId === task.id;
             const resultCount = task.results?.length || 0;
+            const successCount = (task.results || []).filter(
+              (r) => !r.status || r.status === 'success'
+            ).length;
+            const incompleteCount = Math.max(0, resultCount - successCount);
 
             return (
               <div
@@ -314,7 +318,16 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
                       )}
                       <span className="inline-flex items-center gap-1 shrink-0">
                         <Images className="w-2.5 h-2.5 shrink-0" />
-                        {resultCount}张 · {task.resolution}
+                        {incompleteCount > 0 ? (
+                          <span title={`成功 ${successCount} 张，失败/未完成 ${incompleteCount} 张`}>
+                            {successCount}/{resultCount}张
+                            <span className="text-rose-600 ml-1">({incompleteCount}未成)</span>
+                          </span>
+                        ) : (
+                          <span>
+                            {resultCount}张 · {task.resolution}
+                          </span>
+                        )}
                       </span>
                     </div>
                   </div>
