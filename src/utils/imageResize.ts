@@ -1,3 +1,5 @@
+import type { ExportImageFormat } from '../types';
+
 export type SizeFitMode = 'contain-stretch' | 'cover';
 
 export interface AlignedImageResult {
@@ -171,7 +173,7 @@ function blobToDataUri(blob: Blob): Promise<string> {
  * App Store Connect rejects PNG screenshots containing an alpha channel (colorType=6 RGBA).
  * Falls back gracefully to standard canvas.toDataURL('image/png') if CompressionStream is unavailable.
  */
-async function canvasToOpaqueRgbPngDataUri(canvas: HTMLCanvasElement): Promise<string> {
+export async function canvasToOpaqueRgbPngDataUri(canvas: HTMLCanvasElement): Promise<string> {
   if (typeof CompressionStream === 'undefined') {
     return canvas.toDataURL('image/png');
   }
@@ -236,8 +238,89 @@ async function canvasToOpaqueRgbPngDataUri(canvas: HTMLCanvasElement): Promise<s
 }
 
 /**
+ * Infer the original image's format from its Data URI MIME header or filename extension.
+ * Keeps PNG -> png, JPG/JPEG -> jpg, WebP -> webp (fallback: png).
+ */
+export function inferImageFormatFromSource(
+  sourceDataUri?: string,
+  sourceFileName?: string
+): ExportImageFormat {
+  const header = (sourceDataUri || '').slice(0, 32).toLowerCase();
+  if (header.startsWith('data:image/jpeg') || header.startsWith('data:image/jpg')) {
+    return 'jpg';
+  }
+  if (header.startsWith('data:image/webp')) {
+    return 'webp';
+  }
+  if (header.startsWith('data:image/png')) {
+    return 'png';
+  }
+  const lowerName = (sourceFileName || '').trim().toLowerCase();
+  if (lowerName.endsWith('.jpg') || lowerName.endsWith('.jpeg')) {
+    return 'jpg';
+  }
+  if (lowerName.endsWith('.webp')) {
+    return 'webp';
+  }
+  return 'png';
+}
+
+async function encodeCanvasByFormat(
+  canvas: HTMLCanvasElement,
+  format: ExportImageFormat = 'png'
+): Promise<string> {
+  if (format === 'jpg') {
+    return canvas.toDataURL('image/jpeg', 0.92);
+  }
+  if (format === 'webp') {
+    const encoded = canvas.toDataURL('image/webp', 0.92);
+    if (encoded.startsWith('data:image/webp')) {
+      return encoded;
+    }
+  }
+  return canvasToOpaqueRgbPngDataUri(canvas);
+}
+
+/**
+ * Convert an image Data URI to the requested export format (opaque 24-bit RGB PNG, JPG, or WebP).
+ * Short-circuits with zero work when the input Data URI already matches the target format.
+ */
+export async function convertDataUriFormat(
+  imageDataUri: string,
+  format: ExportImageFormat = 'png'
+): Promise<{ dataUri: string; ext: ExportImageFormat; mime: string }> {
+  const mime =
+    format === 'jpg' ? 'image/jpeg' : format === 'webp' ? 'image/webp' : 'image/png';
+  const lowerHeader = imageDataUri.slice(0, 32).toLowerCase();
+  if (
+    (format === 'jpg' &&
+      (lowerHeader.startsWith('data:image/jpeg') || lowerHeader.startsWith('data:image/jpg'))) ||
+    (format === 'webp' && lowerHeader.startsWith('data:image/webp')) ||
+    (format === 'png' && lowerHeader.startsWith('data:image/png'))
+  ) {
+    return { dataUri: imageDataUri, ext: format, mime };
+  }
+
+  return runSerializedResize(async () => {
+    const img = await loadHtmlImage(imageDataUri);
+    const w = img.naturalWidth;
+    const h = img.naturalHeight;
+    if (!w || !h) {
+      return { dataUri: imageDataUri, ext: format, mime };
+    }
+    const outCanvas = resampleToCanvas(img, 0, 0, w, h, w, h);
+    try {
+      const dataUri = await encodeCanvasByFormat(outCanvas, format);
+      return { dataUri, ext: format, mime };
+    } finally {
+      releaseCanvas(outCanvas);
+    }
+  });
+}
+
+/**
  * Align a generated image to exact (targetWidth, targetHeight) pixels,
- * exported as an opaque 24-bit RGB PNG (zero alpha channel, App Store Connect ready).
+ * exported as an opaque 24-bit RGB PNG or high-quality JPG (zero alpha channel, App Store Connect ready).
  * - 'contain-stretch' (default): keeps 100% of screenshot content without cropping edges.
  * - 'cover': preserves aspect ratio via centered crop (if aspect ratio differs > 1.5%).
  */
@@ -245,7 +328,8 @@ export async function alignImageToExactSize(
   imageDataUri: string,
   targetWidth: number,
   targetHeight: number,
-  fitMode: SizeFitMode = 'contain-stretch'
+  fitMode: SizeFitMode = 'contain-stretch',
+  format: ExportImageFormat = 'png'
 ): Promise<AlignedImageResult> {
   return runSerializedResize(async () => {
     const img = await loadHtmlImage(imageDataUri);
@@ -253,14 +337,20 @@ export async function alignImageToExactSize(
     const rawHeight = img.naturalHeight;
 
     if (!targetWidth || !targetHeight || targetWidth <= 0 || targetHeight <= 0) {
-      return {
-        dataUri: imageDataUri,
-        width: rawWidth,
-        height: rawHeight,
-        rawWidth,
-        rawHeight,
-        aligned: false,
-      };
+      const outCanvas = resampleToCanvas(img, 0, 0, rawWidth, rawHeight, rawWidth, rawHeight);
+      try {
+        const outDataUri = await encodeCanvasByFormat(outCanvas, format);
+        return {
+          dataUri: outDataUri,
+          width: rawWidth,
+          height: rawHeight,
+          rawWidth,
+          rawHeight,
+          aligned: false,
+        };
+      } finally {
+        releaseCanvas(outCanvas);
+      }
     }
 
     let sx = 0;
@@ -287,7 +377,7 @@ export async function alignImageToExactSize(
 
     const outCanvas = resampleToCanvas(img, sx, sy, sw, sh, targetWidth, targetHeight);
     try {
-      const outDataUri = await canvasToOpaqueRgbPngDataUri(outCanvas);
+      const outDataUri = await encodeCanvasByFormat(outCanvas, format);
       return {
         dataUri: outDataUri,
         width: targetWidth,

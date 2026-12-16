@@ -1,7 +1,6 @@
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   X,
-  ChevronDown,
   Loader2,
   ArrowRight,
   RotateCcw,
@@ -13,12 +12,18 @@ import {
 import type {
   FineTuningPreset,
   LanguagePreset,
-  ProviderId,
   ResolutionTier,
   TranslationMode,
   UploadedImage,
 } from '../types';
-import type { SizeFitMode } from '../utils/imageResize';
+import {
+  inferImageFormatFromSource,
+  type SizeFitMode,
+} from '../utils/imageResize';
+import {
+  formatStorageBytes,
+  type BrowserStorageEstimate,
+} from '../utils/historyDb';
 import { estimateBatchCostCny, getModelInsight } from '../utils/providers';
 import {
   PRIMARY_LANGUAGES,
@@ -28,8 +33,8 @@ import {
 } from '../data/languages';
 import { areLangCodeSetsEqual } from '../utils/languagePresets';
 import {
-  areFineTuningValuesEqual,
-  MAX_KEEP_WORDS,
+  areCustomPromptsEqual,
+  MAX_CUSTOM_PROMPT_LENGTH,
 } from '../utils/fineTuningPresets';
 
 interface ControlPanelProps {
@@ -39,9 +44,8 @@ interface ControlPanelProps {
   sourceImages: UploadedImage[];
   activeSourceImage: UploadedImage | null;
   hasResults: boolean;
-  providerId: ProviderId;
   activeImageModel: string;
-  concurrency: number;
+  storageEstimate: BrowserStorageEstimate | null;
   onSelectPreviewImage: (id: string) => void;
   onInspectSourceImage: (image: UploadedImage) => void;
   onSelectFiles: (files: FileList | File[], behavior?: 'auto' | 'append') => void;
@@ -60,14 +64,14 @@ interface ControlPanelProps {
   resolution: ResolutionTier;
   supportedResolutions: ResolutionTier[];
   onResolutionChange: (res: ResolutionTier) => void;
+  reviewCopyBeforeRender: boolean;
+  onReviewCopyBeforeRenderChange: (val: boolean) => void;
   matchSourceSize: boolean;
   onMatchSourceSizeChange: (val: boolean) => void;
   sizeFitMode: SizeFitMode;
   onSizeFitModeChange: (mode: SizeFitMode) => void;
   countPerPair: number;
   onCountPerPairChange: (n: number) => void;
-  keepWords: string[];
-  onKeepWordsChange: (val: string[]) => void;
   customPrompt: string;
   onCustomPromptChange: (val: string) => void;
   fineTuningPresets: FineTuningPreset[];
@@ -81,6 +85,14 @@ interface ControlPanelProps {
   onNewTask: () => void;
 }
 
+const TIER_PIXEL_CAP: Record<ResolutionTier, number> = {
+  '1K': 1024 * 1024,
+  '1.5K': 1536 * 1536,
+  '2K': 2048 * 2048,
+  '3K': 3072 * 3072,
+  '4K': 4096 * 4096,
+};
+
 const CUSTOM_PROMPT_LINE_HEIGHT = 20;
 const CUSTOM_PROMPT_MIN_HEIGHT = CUSTOM_PROMPT_LINE_HEIGHT * 3;
 const CUSTOM_PROMPT_MAX_HEIGHT = CUSTOM_PROMPT_LINE_HEIGHT * 5;
@@ -92,9 +104,8 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
   sourceImages,
   activeSourceImage,
   hasResults,
-  providerId,
   activeImageModel,
-  concurrency,
+  storageEstimate,
   onSelectPreviewImage,
   onInspectSourceImage,
   onSelectFiles,
@@ -113,14 +124,14 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
   resolution,
   supportedResolutions,
   onResolutionChange,
+  reviewCopyBeforeRender,
+  onReviewCopyBeforeRenderChange,
   matchSourceSize,
   onMatchSourceSizeChange,
   sizeFitMode,
   onSizeFitModeChange,
   countPerPair,
   onCountPerPairChange,
-  keepWords,
-  onKeepWordsChange,
   customPrompt,
   onCustomPromptChange,
   fineTuningPresets,
@@ -134,18 +145,11 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
   onNewTask,
 }) => {
   const [isDragging, setIsDragging] = useState(false);
-  const [showAdvanced, setShowAdvanced] = useState(false);
-  const [tagDraft, setTagDraft] = useState('');
-  const [tagHint, setTagHint] = useState<string | null>(null);
-  const tagInputRef = useRef<HTMLTextAreaElement>(null);
   const customPromptRef = useRef<HTMLTextAreaElement>(null);
 
   const hasCustomPrompt = customPrompt.trim().length > 0;
-  const hasFineTuning = keepWords.length > 0 || hasCustomPrompt;
-  const reachedMaxKeepWords = keepWords.length >= MAX_KEEP_WORDS;
 
   useLayoutEffect(() => {
-    if (!showAdvanced) return;
     const el = customPromptRef.current;
     if (!el) return;
     el.style.height = 'auto';
@@ -155,109 +159,10 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
     );
     el.style.height = `${nextHeight}px`;
     el.style.overflowY = el.scrollHeight > CUSTOM_PROMPT_MAX_HEIGHT ? 'auto' : 'hidden';
-  }, [customPrompt, showAdvanced]);
-
-  useLayoutEffect(() => {
-    if (!showAdvanced) return;
-    const el = tagInputRef.current;
-    if (!el) return;
-    if (keepWords.length === 0 && !tagDraft) {
-      el.style.height = '40px';
-      return;
-    }
-    el.style.height = 'auto';
-    el.style.height = `${Math.max(el.scrollHeight, 20)}px`;
-  }, [tagDraft, keepWords.length, showAdvanced]);
-
-  const showTemporaryTagHint = (msg: string) => {
-    setTagHint(msg);
-    window.setTimeout(() => {
-      setTagHint((prev) => (prev === msg ? null : prev));
-    }, 2000);
-  };
-
-  const commitKeepWord = (raw: string) => {
-    const cleaned = raw.trim().replace(/^["'“”‘’]+|["'“”‘’]+$/g, '').trim();
-    if (!cleaned) {
-      setTagDraft('');
-      return;
-    }
-    if (keepWords.length >= MAX_KEEP_WORDS) {
-      showTemporaryTagHint(`最多添加 ${MAX_KEEP_WORDS} 个`);
-      return;
-    }
-    if (keepWords.includes(cleaned)) {
-      setTagDraft('');
-      showTemporaryTagHint('已存在相同内容');
-      return;
-    }
-    onKeepWordsChange([...keepWords, cleaned]);
-    setTagDraft('');
-    setTagHint(null);
-  };
-
-  const handleRemoveKeepWord = (index: number) => {
-    onKeepWordsChange(keepWords.filter((_, idx) => idx !== index));
-    setTagHint(null);
-  };
-
-  const handleClearKeepWords = () => {
-    onKeepWordsChange([]);
-    setTagDraft('');
-    setTagHint(null);
-  };
+  }, [customPrompt]);
 
   const handleClearCustomPrompt = () => {
     onCustomPromptChange('');
-  };
-
-  const handleClearAllFineTuning = () => {
-    onKeepWordsChange([]);
-    setTagDraft('');
-    setTagHint(null);
-    onCustomPromptChange('');
-  };
-
-  const handleTagKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      commitKeepWord(tagDraft);
-      return;
-    }
-    if (e.key === 'Backspace' && tagDraft === '' && keepWords.length > 0) {
-      e.preventDefault();
-      onKeepWordsChange(keepWords.slice(0, -1));
-      setTagHint(null);
-    }
-  };
-
-  const handleTagPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
-    const pasted = e.clipboardData.getData('text');
-    if (!pasted || !/[\r\n]/.test(pasted)) return;
-    e.preventDefault();
-    const lines = pasted
-      .split(/\r?\n/)
-      .map((s) => s.trim().replace(/^["'“”‘’]+|["'“”‘’]+$/g, '').trim())
-      .filter(Boolean);
-    if (lines.length === 0) return;
-
-    const next = [...keepWords];
-    let hitLimit = false;
-    for (const line of lines) {
-      if (next.length >= MAX_KEEP_WORDS) {
-        hitLimit = true;
-        break;
-      }
-      if (!next.includes(line)) {
-        next.push(line);
-      }
-    }
-    onKeepWordsChange(next);
-    setTagDraft('');
-    if (hitLimit) {
-      showTemporaryTagHint(`最多添加 ${MAX_KEEP_WORDS} 个`);
-    }
   };
 
   const extraDisplayedLanguages = useMemo(
@@ -285,37 +190,99 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
   );
   const hasMatchingFineTuningPreset = useMemo(
     () =>
-      (keepWords.length > 0 || customPrompt.trim().length > 0) &&
-      fineTuningPresets.some((p) =>
-        areFineTuningValuesEqual(
-          { keepWords: p.keepWords, customPrompt: p.customPrompt },
-          { keepWords, customPrompt }
-        )
-      ),
-    [fineTuningPresets, keepWords, customPrompt]
+      hasCustomPrompt &&
+      fineTuningPresets.some((p) => areCustomPromptsEqual(p.customPrompt, customPrompt)),
+    [fineTuningPresets, hasCustomPrompt, customPrompt]
   );
   const activeModelInsight = useMemo(
-    () => (activeImageModel ? getModelInsight(providerId, activeImageModel) : null),
-    [providerId, activeImageModel]
+    () => (activeImageModel ? getModelInsight(activeImageModel) : null),
+    [activeImageModel]
   );
   const batchCostEstimate = useMemo(
     () =>
       activeImageModel && totalGenerateCount > 0
-        ? estimateBatchCostCny(providerId, activeImageModel, resolution, totalGenerateCount)
+        ? estimateBatchCostCny(activeImageModel, resolution, totalGenerateCount)
         : null,
-    [providerId, activeImageModel, resolution, totalGenerateCount]
+    [activeImageModel, resolution, totalGenerateCount]
   );
   const showLowIpmWarning = Boolean(
     activeModelInsight?.ipmLimit &&
       activeModelInsight.ipmLimit <= 50 &&
-      totalGenerateCount > 0 &&
-      (totalGenerateCount >= 20 || concurrency >= 3)
+      totalGenerateCount >= 25
   );
-  const showHighResTierWarning = Boolean(
-    activeModelInsight?.highResPriceWarning &&
-      totalGenerateCount > 0 &&
-      (resolution === '2K' || resolution === '3K' || resolution === '4K')
-  );
+
+  const estimatedBatchStorageBytes = useMemo(() => {
+    if (totalGenerateCount <= 0) return 0;
+    const targetImages = isManyToOne ? sourceImages : sourceImage ? [sourceImage] : [];
+    const perLangMultiplier = selectedLangCodes.length * countPerPair;
+    let totalBytes = 0;
+    for (const img of targetImages) {
+      const fmt = inferImageFormatFromSource(img.dataUri, img.name);
+      // Conservative Data URI size estimate in IndexedDB (includes ~1.33x base64 overhead)
+      const perOutputBytes =
+        fmt === 'png'
+          ? resolution === '3K' || resolution === '4K'
+            ? 8.5 * 1024 * 1024
+            : resolution === '2K'
+              ? 5.0 * 1024 * 1024
+              : 3.0 * 1024 * 1024
+          : resolution === '3K' || resolution === '4K'
+            ? 2.8 * 1024 * 1024
+            : resolution === '2K'
+              ? 1.6 * 1024 * 1024
+              : 0.9 * 1024 * 1024;
+      totalBytes += (img.dataUri?.length || img.sizeBytes || 0) + perOutputBytes * perLangMultiplier;
+    }
+    return totalBytes;
+  }, [totalGenerateCount, isManyToOne, sourceImages, sourceImage, selectedLangCodes.length, countPerPair, resolution]);
+
+  const storageWarningText = useMemo<string | null>(() => {
+    if (totalGenerateCount <= 0) return null;
+    if (storageEstimate?.supported) {
+      const isLowSpace =
+        storageEstimate.availableBytes < 120 * 1024 * 1024 ||
+        estimatedBatchStorageBytes >= storageEstimate.availableBytes * 0.7;
+      if (!isLowSpace) return null;
+      return `本批预计需约 ${formatStorageBytes(estimatedBatchStorageBytes)}，当前浏览器剩余本地空间 ${formatStorageBytes(storageEstimate.availableBytes)}，建议生成后及时打包下载或清理旧历史。`;
+    }
+    if (totalGenerateCount >= 20) {
+      return `本批共 ${totalGenerateCount} 张，若超出浏览器本地存储上限将自动清理最早的历史记录，建议生成后及时打包下载。`;
+    }
+    return null;
+  }, [totalGenerateCount, storageEstimate, estimatedBatchStorageBytes]);
+
+  const recommendedResolutionHint = useMemo<{
+    tier: ResolutionTier;
+    pixelsWan: number;
+  } | null>(() => {
+    if (!matchSourceSize || sourceImages.length === 0) return null;
+    const targetImages = isManyToOne ? sourceImages : sourceImage ? [sourceImage] : [];
+    const maxArea = targetImages.reduce(
+      (max, img) => Math.max(max, (img.width || 0) * (img.height || 0)),
+      0
+    );
+    if (maxArea <= 0) return null;
+
+    const currentCap = TIER_PIXEL_CAP[resolution] || TIER_PIXEL_CAP['1K'];
+    if (maxArea <= currentCap * 1.05) return null;
+
+    const sortedSupported = [...supportedResolutions].sort(
+      (a, b) => (TIER_PIXEL_CAP[a] || 0) - (TIER_PIXEL_CAP[b] || 0)
+    );
+    const higherTiers = sortedSupported.filter(
+      (t) => (TIER_PIXEL_CAP[t] || 0) > currentCap
+    );
+    if (higherTiers.length === 0) return null;
+
+    const minimalCovering =
+      higherTiers.find((t) => (TIER_PIXEL_CAP[t] || 0) >= maxArea) ||
+      higherTiers[higherTiers.length - 1];
+
+    return {
+      tier: minimalCovering,
+      pixelsWan: Math.round(maxArea / 10000),
+    };
+  }, [matchSourceSize, sourceImages, isManyToOne, sourceImage, resolution, supportedResolutions]);
 
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
@@ -853,16 +820,20 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                 <div className="text-[12.5px] font-medium text-[#18181B]">
                   与原图同尺寸输出
                 </div>
-                <div className="text-[11px] font-mono tabular-nums text-[#71717A] mt-0.5 truncate">
-                  {isManyToOne && sourceImages.length > 1
-                    ? matchSourceSize
-                      ? `各图分别精确锁定自身原尺寸`
-                      : `保留各自生成尺寸`
-                    : sourceImage && sourceImage.width > 0 && sourceImage.height > 0
-                    ? matchSourceSize
-                      ? `精确锁定 ${sourceImage.width} × ${sourceImage.height} px`
-                      : `原图 ${sourceImage.width} × ${sourceImage.height} px`
-                    : '自动对齐至原图精确像素'}
+                <div
+                  className={`text-[11px] mt-0.5 ${
+                    matchSourceSize
+                      ? 'font-mono tabular-nums text-[#71717A] truncate'
+                      : 'text-[#71717A] leading-snug'
+                  }`}
+                >
+                  {!matchSourceSize
+                    ? '输出尺寸可能与原图不一致'
+                    : isManyToOne && sourceImages.length > 1
+                      ? '各图分别精确锁定自身原尺寸'
+                      : sourceImage && sourceImage.width > 0 && sourceImage.height > 0
+                        ? `精确锁定 ${sourceImage.width} × ${sourceImage.height} px`
+                        : '自动对齐至原图精确像素'}
                 </div>
               </div>
               <button
@@ -919,327 +890,197 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
               </div>
             )}
 
-            {matchSourceSize &&
-              sourceImages.some((img) => Math.max(img.width, img.height) >= 1800) &&
-              resolution === '1K' &&
-              supportedResolutions.includes('2K') && (
-                <div className="pt-1.5 border-t border-[#EAEAE5] flex items-center justify-between gap-2 text-[11px] text-amber-800">
-                  <span>原图分辨率较高，选 2K 更清晰</span>
-                  <button
-                    type="button"
-                    onClick={() => onResolutionChange('2K')}
-                    className="px-1.5 py-0.5 rounded bg-amber-100/80 hover:bg-amber-200/80 text-amber-900 font-semibold shrink-0 cursor-pointer"
-                  >
-                    切到 2K
-                  </button>
-                </div>
-              )}
+            {recommendedResolutionHint && (
+              <div className="pt-1.5 border-t border-[#EAEAE5] flex items-center justify-between gap-2 text-[11px] text-amber-800">
+                <span>
+                  原图约 {recommendedResolutionHint.pixelsWan} 万像素，选{' '}
+                  {recommendedResolutionHint.tier} 可原像素直出
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onResolutionChange(recommendedResolutionHint.tier)}
+                  className="px-1.5 py-0.5 rounded bg-amber-100/80 hover:bg-amber-200/80 text-amber-900 font-semibold shrink-0 cursor-pointer"
+                >
+                  切到 {recommendedResolutionHint.tier}
+                </button>
+              </div>
+            )}
           </div>
         </section>
 
-        {/* 4. Translation Fine-tuning (Collapsible) */}
-        <section className="pt-2 border-t border-[#EFEFEC]">
-          <div className="flex items-center justify-between gap-2 py-1">
-            <button
-              type="button"
-              onClick={() => setShowAdvanced((v) => !v)}
-              aria-expanded={showAdvanced}
-              className="flex-1 min-w-0 flex items-center gap-2 text-left text-[12.5px] font-semibold text-[#52524E] hover:text-[#18181B] transition-colors cursor-pointer"
-            >
-              <span className="shrink-0">翻译微调选项</span>
-              {hasFineTuning && (
-                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-teal-50/90 border border-[#CBE3DF] text-[#0F766E] text-[10.5px] font-medium shrink-0">
-                  <span
-                    className="w-1.5 h-1.5 rounded-full bg-[#0F766E] shrink-0"
-                    aria-hidden="true"
-                  />
-                  <span>已填数据</span>
-                </span>
-              )}
-            </button>
-            <div className="flex items-center gap-2 shrink-0">
-              {hasFineTuning && (
-                <button
-                  type="button"
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={handleClearAllFineTuning}
-                  title="清空全部翻译微调选项"
-                  className="text-[11px] font-medium text-[#71717A] hover:text-[#18181B] transition-colors cursor-pointer"
-                >
-                  清空
-                </button>
-              )}
+        {/* 4. Generation Workflow Options (separate from Output Specs) */}
+        <section className="space-y-2.5 pt-1 border-t border-[#EFEFEC]">
+          <div className="text-[12px] font-semibold uppercase tracking-wider text-[#71717A] pt-2">
+            生成流程
+          </div>
+          <div className="rounded-xl border border-[#CBE3DF]/80 bg-[#F5FAF9]/75 p-2.5 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-[12.5px] font-medium text-[#18181B]">
+                  生成前核对译文
+                </div>
+                <div className="text-[11px] text-[#52524E] mt-0.5 leading-snug">
+                  {reviewCopyBeforeRender
+                    ? 'VLM 意译后先弹窗审校修改，确认再送生图'
+                    : '由 VLM 自动意译并锁词，直接重绘出图'}
+                </div>
+              </div>
               <button
                 type="button"
-                onClick={() => setShowAdvanced((v) => !v)}
-                aria-expanded={showAdvanced}
-                aria-label={showAdvanced ? '收起翻译微调选项' : '展开翻译微调选项'}
-                className="p-0.5 -mr-0.5 rounded text-[#71717A] hover:text-[#18181B] transition-colors cursor-pointer"
+                role="switch"
+                aria-checked={reviewCopyBeforeRender}
+                onClick={() => onReviewCopyBeforeRenderChange(!reviewCopyBeforeRender)}
+                className={`relative inline-flex h-5 w-9 shrink-0 rounded-full border-2 border-transparent transition-colors cursor-pointer ${
+                  reviewCopyBeforeRender ? 'bg-[#0F766E]' : 'bg-[#D4D4CE]'
+                }`}
               >
-                <ChevronDown
-                  className={`w-4 h-4 transition-transform duration-150 ${
-                    showAdvanced ? 'rotate-180' : ''
+                <span
+                  className={`pointer-events-none inline-block h-4 w-4 rounded-full bg-white shadow-xs transform transition-transform ${
+                    reviewCopyBeforeRender ? 'translate-x-4' : 'translate-x-0'
                   }`}
                 />
               </button>
             </div>
           </div>
+        </section>
 
-          {(showAdvanced || fineTuningPresets.length > 0) && (
-            <div className="mt-2 rounded-xl border border-[#EAEAE5] bg-[#FAFAF8] p-2">
-              <div className="flex items-center justify-between gap-2 mb-1.5">
-                <span className="text-[11px] font-medium text-[#71717A]">
-                  快捷预设
+        {/* 5. Custom Prompt / Supplementary Instructions (Direct, Uncollapsed) */}
+        <section className="pt-2 border-t border-[#EFEFEC]">
+          <div className="flex items-center justify-between mb-2">
+            <label
+              htmlFor="custom-prompt-textarea"
+              className="text-[12px] font-semibold text-[#52524E]"
+            >
+              补充要求
+            </label>
+            <div className="flex items-center gap-2 text-[11.5px]">
+              <span className="font-mono tabular-nums text-[#71717A]">
+                <span
+                  className={
+                    customPrompt.length >= MAX_CUSTOM_PROMPT_LENGTH
+                      ? 'text-amber-700 font-semibold'
+                      : customPrompt.length > 0
+                        ? 'text-[#0F766E] font-semibold'
+                        : ''
+                  }
+                >
+                  {customPrompt.length}
                 </span>
-                <div className="flex items-center gap-2 text-[11px]">
-                  {hasFineTuning && !hasMatchingFineTuningPreset ? (
-                    <button
-                      type="button"
-                      onClick={() => onOpenCreateFineTuningPreset(true)}
-                      className="text-[#0F766E] hover:underline font-medium inline-flex items-center gap-0.5 cursor-pointer"
-                    >
-                      <Plus className="w-3 h-3" />
-                      存为预设
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => onOpenCreateFineTuningPreset(false)}
-                      className="text-[#52524E] hover:text-[#18181B] font-medium inline-flex items-center gap-0.5 cursor-pointer"
-                    >
-                      <Plus className="w-3 h-3" />
-                      新建
-                    </button>
-                  )}
-                  {fineTuningPresets.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={onOpenManageFineTuningPresets}
-                      className="text-[#71717A] hover:text-[#18181B] cursor-pointer"
-                    >
-                      管理
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {fineTuningPresets.length === 0 ? (
-                <div className="text-[11px] text-[#A1A1AA] leading-snug py-0.5">
-                  暂无预设，填写保留词或补充要求后可点「存为预设」或「新建」
-                </div>
-              ) : (
-                <div className="flex flex-wrap gap-1.5">
-                  {fineTuningPresets.map((preset) => {
-                    const active = areFineTuningValuesEqual(
-                      { keepWords: preset.keepWords, customPrompt: preset.customPrompt },
-                      { keepWords, customPrompt }
-                    );
-                    const summaryParts: string[] = [];
-                    if (preset.keepWords.length > 0) {
-                      summaryParts.push(`保留词：${preset.keepWords.join('、')}`);
-                    }
-                    if (preset.customPrompt) {
-                      summaryParts.push(`补充要求：${preset.customPrompt}`);
-                    }
-                    return (
-                      <div
-                        key={preset.id}
-                        className={`group inline-flex items-center rounded-lg border text-[12px] transition-all overflow-hidden ${
-                          active
-                            ? 'border-[#0F766E] bg-teal-50/85 text-[#0F766E]'
-                            : 'border-[#E5E5E0] bg-white hover:border-[#A1A1AA] text-[#27272A]'
-                        }`}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => onApplyFineTuningPreset(preset)}
-                          title={`点击应用：${summaryParts.join(' | ')}`}
-                          className="pl-2 pr-1.5 py-1 inline-flex items-center gap-1 cursor-pointer max-w-[190px]"
-                        >
-                          <span className={`truncate ${active ? 'font-semibold' : 'font-medium'}`}>
-                            {preset.name}
-                          </span>
-                          {preset.keepWords.length > 0 && (
-                            <span
-                              className={`text-[10.5px] font-mono tabular-nums shrink-0 ${
-                                active ? 'text-[#0F766E]/80' : 'text-[#A1A1AA]'
-                              }`}
-                            >
-                              {preset.keepWords.length}
-                            </span>
-                          )}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onOpenEditFineTuningPreset(preset)}
-                          title={`编辑或删除预设「${preset.name}」`}
-                          className={`pr-1.5 pl-1 py-1.5 border-l transition-colors cursor-pointer ${
-                            active
-                              ? 'border-[#0F766E]/20 text-[#0F766E]/75 hover:text-[#0F766E]'
-                              : 'border-[#EFEFEC] text-[#A1A1AA] hover:text-[#18181B]'
-                          }`}
-                        >
-                          <Pencil className="w-2.5 h-2.5" />
-                        </button>
-                      </div>
-                    );
-                  })}
-                </div>
+                /{MAX_CUSTOM_PROMPT_LENGTH}
+              </span>
+              {hasCustomPrompt && (
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={handleClearCustomPrompt}
+                  className="text-[#71717A] hover:text-[#18181B] cursor-pointer"
+                >
+                  清空
+                </button>
               )}
             </div>
-          )}
+          </div>
 
-          {showAdvanced && (
-            <div className="mt-2.5 space-y-3.5 bg-[#FAFAF8] border border-[#E5E5E0] rounded-xl p-3">
-              {/* Tag Input: 不翻译内容 */}
-              <div>
-                <div className="flex items-center justify-between gap-2 mb-1.5">
-                  <label
-                    htmlFor="keep-words-tag-input"
-                    className="text-[11.5px] font-medium text-[#52524E]"
+          {/* Custom Prompt Presets Strip (matches Language Presets Strip) */}
+          <div className="mb-2.5 rounded-xl border border-[#EAEAE5] bg-[#FAFAF8] p-2">
+            <div className="flex items-center justify-between gap-2 mb-1.5">
+              <span className="text-[11px] font-medium text-[#71717A]">
+                快捷预设
+              </span>
+              <div className="flex items-center gap-2 text-[11px]">
+                {hasCustomPrompt && !hasMatchingFineTuningPreset ? (
+                  <button
+                    type="button"
+                    onClick={() => onOpenCreateFineTuningPreset(true)}
+                    className="text-[#0F766E] hover:underline font-medium inline-flex items-center gap-0.5 cursor-pointer"
                   >
-                    不翻译内容
-                  </label>
-                  <div className="flex items-center gap-2 text-[11px]">
-                    <span className="font-mono tabular-nums text-[#71717A]">
-                      <span
-                        className={
-                          reachedMaxKeepWords
-                            ? 'text-amber-700 font-semibold'
-                            : keepWords.length > 0
-                            ? 'text-[#0F766E] font-semibold'
-                            : ''
-                        }
-                      >
-                        {keepWords.length}
-                      </span>
-                      /{MAX_KEEP_WORDS}
-                    </span>
-                    {(keepWords.length > 0 || tagDraft.length > 0) && (
-                      <button
-                        type="button"
-                        onMouseDown={(e) => e.preventDefault()}
-                        onClick={handleClearKeepWords}
-                        className="text-[#71717A] hover:text-[#18181B] transition-colors cursor-pointer"
-                      >
-                        清空
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                <div
-                  onClick={() => {
-                    if (!reachedMaxKeepWords) {
-                      tagInputRef.current?.focus();
-                    }
-                  }}
-                  className={`w-full rounded-lg bg-white border border-[#E5E5E0] px-3 py-2.5 transition-colors ${
-                    reachedMaxKeepWords
-                      ? 'cursor-default'
-                      : 'cursor-text focus-within:border-[#0F766E] focus-within:ring-2 focus-within:ring-[#0F766E]/10'
-                  }`}
-                >
-                  {keepWords.length > 0 && (
-                    <div className="flex flex-wrap items-center gap-1.5 mb-1.5">
-                      {keepWords.map((word, idx) => (
-                        <span
-                          key={`${word}-${idx}`}
-                          className="inline-flex items-center gap-1 max-w-full px-2 py-0.5 rounded-md bg-[#F4F4F2] border border-[#E2E2DC] text-[12px] leading-[18px] text-[#18181B]"
-                        >
-                          <span className="break-words min-w-0">{word}</span>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleRemoveKeepWord(idx);
-                            }}
-                            aria-label={`移除 ${word}`}
-                            className="shrink-0 p-0.5 -mr-0.5 rounded text-[#71717A] hover:text-[#18181B] hover:bg-[#E5E5E0]/70 transition-colors cursor-pointer"
-                          >
-                            <X className="w-3 h-3" />
-                          </button>
-                        </span>
-                      ))}
-                    </div>
-                  )}
-
-                  {!reachedMaxKeepWords ? (
-                    <textarea
-                      id="keep-words-tag-input"
-                      ref={tagInputRef}
-                      rows={keepWords.length === 0 ? 2 : 1}
-                      value={tagDraft}
-                      onChange={(e) => {
-                        setTagDraft(e.target.value);
-                        if (tagHint) setTagHint(null);
-                      }}
-                      onKeyDown={handleTagKeyDown}
-                      onPaste={handleTagPaste}
-                      onBlur={() => {
-                        if (tagDraft.trim()) {
-                          commitKeepWord(tagDraft);
-                        }
-                      }}
-                      placeholder={
-                        keepWords.length === 0
-                          ? '如：品牌名 / 型号 / 固定术语，按回车添加，最多 5 个'
-                          : '继续输入，按回车添加...'
-                      }
-                      className="block w-full bg-transparent border-0 p-0 text-[12.5px] leading-[20px] text-[#18181B] placeholder:text-[#A1A1AA] focus:outline-none resize-none overflow-hidden"
-                    />
-                  ) : (
-                    <div className="text-[11px] leading-[18px] text-[#71717A] pt-0.5">
-                      已达 {MAX_KEEP_WORDS} 个上限，删除标签后可继续添加
-                    </div>
-                  )}
-                </div>
-
-                {tagHint && (
-                  <p className="mt-1 text-[11px] text-amber-700 leading-snug">
-                    {tagHint}
-                  </p>
+                    <Plus className="w-3 h-3" />
+                    存为预设
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => onOpenCreateFineTuningPreset(false)}
+                    className="text-[#52524E] hover:text-[#18181B] font-medium inline-flex items-center gap-0.5 cursor-pointer"
+                  >
+                    <Plus className="w-3 h-3" />
+                    新建
+                  </button>
+                )}
+                {fineTuningPresets.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={onOpenManageFineTuningPresets}
+                    className="text-[#71717A] hover:text-[#18181B] cursor-pointer"
+                  >
+                    管理
+                  </button>
                 )}
               </div>
-
-              {/* Auto-growing Textarea: 补充要求 */}
-              <div>
-                <div className="flex items-center justify-between gap-2 mb-1.5">
-                  <label
-                    htmlFor="custom-prompt-textarea"
-                    className="text-[11.5px] font-medium text-[#52524E]"
-                  >
-                    补充要求
-                  </label>
-                  {customPrompt.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={handleClearCustomPrompt}
-                      className="text-[11px] text-[#71717A] hover:text-[#18181B] transition-colors cursor-pointer"
-                    >
-                      清空
-                    </button>
-                  )}
-                </div>
-
-                <div className="w-full rounded-lg bg-white border border-[#E5E5E0] pl-3 pr-2 py-2.5 transition-colors focus-within:border-[#0F766E] focus-within:ring-2 focus-within:ring-[#0F766E]/10">
-                  <textarea
-                    id="custom-prompt-textarea"
-                    ref={customPromptRef}
-                    rows={3}
-                    value={customPrompt}
-                    onChange={(e) => onCustomPromptChange(e.target.value)}
-                    placeholder="如：语气符合当地营销口吻、长文本预留排版空间、RTL 语言整体镜像"
-                    style={{
-                      minHeight: `${CUSTOM_PROMPT_MIN_HEIGHT}px`,
-                      maxHeight: `${CUSTOM_PROMPT_MAX_HEIGHT}px`,
-                    }}
-                    className="block w-full bg-transparent border-0 p-0 pr-1 text-[12.5px] leading-[20px] text-[#18181B] placeholder:text-[#A1A1AA] focus:outline-none resize-none"
-                  />
-                </div>
-              </div>
             </div>
-          )}
+
+            {fineTuningPresets.length === 0 ? (
+              <div className="text-[11px] text-[#A1A1AA] leading-snug py-0.5">
+                暂无预设，填写补充要求后可点「存为预设」或「新建」
+              </div>
+            ) : (
+              <div className="flex flex-wrap gap-1.5">
+                {fineTuningPresets.map((preset) => {
+                  const active = areCustomPromptsEqual(preset.customPrompt, customPrompt);
+                  return (
+                    <div
+                      key={preset.id}
+                      className={`group inline-flex items-center rounded-lg border text-[12px] transition-all overflow-hidden ${
+                        active
+                          ? 'border-[#0F766E] bg-teal-50/85 text-[#0F766E]'
+                          : 'border-[#E5E5E0] bg-white hover:border-[#A1A1AA] text-[#27272A]'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => onApplyFineTuningPreset(preset)}
+                        title={`点击应用：${preset.customPrompt}`}
+                        className="pl-2 pr-1.5 py-1 inline-flex items-center gap-1 cursor-pointer max-w-[190px]"
+                      >
+                        <span className={`truncate ${active ? 'font-semibold' : 'font-medium'}`}>
+                          {preset.name}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onOpenEditFineTuningPreset(preset)}
+                        title={`编辑或删除预设「${preset.name}」`}
+                        className={`pr-1.5 pl-1 py-1.5 border-l transition-colors cursor-pointer ${
+                          active
+                            ? 'border-[#0F766E]/20 text-[#0F766E]/75 hover:text-[#0F766E]'
+                            : 'border-[#EFEFEC] text-[#A1A1AA] hover:text-[#18181B]'
+                        }`}
+                      >
+                        <Pencil className="w-2.5 h-2.5" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <div className="w-full rounded-xl bg-white border border-[#E5E5E0] pl-3 pr-2 py-2.5 transition-colors focus-within:border-[#0F766E] focus-within:ring-2 focus-within:ring-[#0F766E]/10">
+            <textarea
+              id="custom-prompt-textarea"
+              ref={customPromptRef}
+              rows={3}
+              maxLength={MAX_CUSTOM_PROMPT_LENGTH}
+              value={customPrompt}
+              onChange={(e) => onCustomPromptChange(e.target.value)}
+              placeholder="如：语气符合当地营销口吻、大标题简短有力、长文本预留排版空间（可选）"
+              style={{
+                minHeight: `${CUSTOM_PROMPT_MIN_HEIGHT}px`,
+                maxHeight: `${CUSTOM_PROMPT_MAX_HEIGHT}px`,
+              }}
+              className="block w-full bg-transparent border-0 p-0 pr-1 text-[12.5px] leading-[20px] text-[#18181B] placeholder:text-[#A1A1AA] focus:outline-none resize-none"
+            />
+          </div>
         </section>
       </div>
 
@@ -1260,17 +1101,12 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
         )}
         {showLowIpmWarning && (
           <div className="px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200/80 text-[11px] text-amber-900 leading-snug">
-            当前模型默认 {activeModelInsight?.ipmLimit} IPM 限流，大批量建议用 5-0-flash 或 1~2 路并发（已开启 429 自动重试）。
+            当前模型默认 {activeModelInsight?.ipmLimit} IPM 限流，大批量建议用 5-0-flash 或 1~2 路并发（如遇 429 限流可点击「重试全部失败」）。
           </div>
         )}
-        {showHighResTierWarning && (
-          <div className="px-2.5 py-1.5 rounded-lg bg-amber-50/70 border border-amber-200/70 text-[11px] text-amber-800 leading-snug">
-            当前模型 {resolution} 档位（&gt;261 万像素）单价显著高于 1K / 1.5K。
-          </div>
-        )}
-        {totalGenerateCount >= 20 && (
+        {storageWarningText && (
           <div className="px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200/80 text-[11px] text-amber-800 leading-snug">
-            本批共 {totalGenerateCount} 张，若超出浏览器本地存储上限将自动清理最早的历史记录，建议生成后及时打包下载。
+            {storageWarningText}
           </div>
         )}
         <div className="flex items-center gap-2">

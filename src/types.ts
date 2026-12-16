@@ -1,8 +1,36 @@
 export type ResolutionTier = '1K' | '1.5K' | '2K' | '3K' | '4K';
 
-export type ProviderId = 'doubao' | 'openai' | 'gemini';
+export type ExportImageFormat = 'png' | 'jpg' | 'webp';
 
 export type TranslationMode = 'one-to-many' | 'many-to-one';
+
+export type ExtractedTextRole = 'headline' | 'subtitle' | 'callout' | 'ui' | 'other';
+
+export interface ExtractedTextItem {
+  id: string;
+  role: ExtractedTextRole;
+  text: string;
+  lines: number;
+  keepOriginal: boolean;
+  reason?: string;
+}
+
+export interface ImageTextExtraction {
+  appContext: string;
+  textItems: ExtractedTextItem[];
+  model?: string;
+}
+
+export interface LockedTranslationPair {
+  source: string;
+  target: string;
+  role: ExtractedTextRole;
+}
+
+export interface LockedTranslationPlan {
+  translations: LockedTranslationPair[];
+  keepOriginalTerms: string[];
+}
 
 export interface LanguageItem {
   code: string;
@@ -23,7 +51,6 @@ export interface LanguagePreset {
 export interface FineTuningPreset {
   id: string;
   name: string;
-  keepWords: string[];
   customPrompt: string;
   createdAt: number;
   updatedAt: number;
@@ -54,20 +81,15 @@ export interface TranslationResultItem {
   outputHeight?: number;
   rawOutputWidth?: number;
   rawOutputHeight?: number;
-  remoteUrl?: string;
   prompt?: string;
   model?: string;
   durationMs?: number;
   error?: string;
+  customPrompt?: string;
+  matchSourceSize?: boolean;
+  sizeFitMode?: 'contain-stretch' | 'cover';
+  excluded?: boolean;
   createdAt: number;
-}
-
-export interface ModelOption {
-  id: string;
-  name: string;
-  tag?: string;
-  description: string;
-  supportedResolutions?: ResolutionTier[];
 }
 
 export type ModelAvailability = 'available' | 'not_open' | 'unavailable' | 'unknown';
@@ -78,7 +100,7 @@ export interface RemoteModelItem {
   domain: string;
   ownedBy: string;
   created: number;
-  category: 'image' | 'other';
+  category: 'image' | 'vision' | 'other';
   supportedResolutions?: ResolutionTier[];
   availability?: ModelAvailability;
   availabilityMessage?: string;
@@ -88,11 +110,11 @@ export interface RemoteModelItem {
 
 export interface RemoteModelsResponse {
   ok: boolean;
-  provider?: ProviderId;
   probed?: boolean;
   latencyMs?: number;
   message: string;
   imageModels: RemoteModelItem[];
+  visionModels?: RemoteModelItem[];
   allModels: RemoteModelItem[];
 }
 
@@ -107,48 +129,35 @@ export interface ProbeModelsResponse {
 }
 
 export interface ProviderInfo {
-  id: ProviderId;
+  id: string;
   name: string;
-  shortName?: string;
+  shortName: string;
   engineHint?: string;
-  status: 'ready' | 'planned';
   defaultBaseUrl: string;
   keyPlaceholder?: string;
   keyManagementUrl?: string;
   activationUrl?: string;
-  supportsProbe?: boolean;
-  imageModels: ModelOption[];
 }
 
 export interface ServerConfig {
   hasServerApiKey: boolean;
-  serverKeys?: Partial<Record<ProviderId, boolean>>;
-  defaultProvider: ProviderId;
   defaults: {
     baseUrl: string;
     imageModel: string;
+    visionModel?: string;
   };
-  providers: ProviderInfo[];
-}
-
-export interface ProviderProfile {
-  apiKey: string;
-  baseUrl: string;
-  imageModel: string;
-  customImageModel: string;
-  useCustomModel: boolean;
+  provider?: Partial<ProviderInfo>;
 }
 
 export interface ModelSettings {
-  provider: ProviderId;
   apiKey: string;
   baseUrl: string;
   imageModel: string;
+  visionModel: string;
   customImageModel: string;
   useCustomModel: boolean;
   watermark: boolean;
   concurrency: number;
-  profiles?: Partial<Record<ProviderId, ProviderProfile>>;
 }
 
 export interface HistoryTask {
@@ -168,8 +177,9 @@ export interface HistoryTask {
     width: number;
     height: number;
   }>;
-  keepWords?: string | string[];
   customPrompt?: string;
+  matchSourceSize?: boolean;
+  sizeFitMode?: 'contain-stretch' | 'cover';
   languages: LanguageItem[];
   results: Array<{
     id: string;
@@ -188,5 +198,9 @@ export interface HistoryTask {
     prompt?: string;
     model?: string;
     durationMs?: number;
+    customPrompt?: string;
+    matchSourceSize?: boolean;
+    sizeFitMode?: 'contain-stretch' | 'cover';
+    excluded?: boolean;
   }>;
 }

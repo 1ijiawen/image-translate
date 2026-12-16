@@ -8,12 +8,17 @@ import {
   Images,
 } from 'lucide-react';
 import type { HistoryTask, TranslationMode, UploadedImage } from '../types';
+import {
+  formatStorageBytes,
+  type BrowserStorageEstimate,
+} from '../utils/historyDb';
 
 interface HistorySidebarProps {
   items: HistoryTask[];
   activeTaskId: string | null;
   mode: TranslationMode;
   sourceImages: UploadedImage[];
+  storageEstimate: BrowserStorageEstimate | null;
   isGenerating: boolean;
   progressText: string;
   onSelectTask: (task: HistoryTask) => void;
@@ -48,6 +53,7 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
   activeTaskId,
   mode,
   sourceImages,
+  storageEstimate,
   isGenerating,
   progressText,
   onSelectTask,
@@ -369,10 +375,54 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
         )}
       </div>
 
-      {/* Subtle Local Storage Footer */}
-      <div className="px-4 py-3 border-t border-[#E5E5E0] bg-[#FAFAF8] flex items-center gap-2 text-[11px] text-[#71717A] shrink-0">
-        <ShieldCheck className="w-3.5 h-3.5 text-[#0F766E] shrink-0" />
-        <span className="truncate">仅保存于当前浏览器本地</span>
+      {/* Subtle Local Storage Footer with Real Browser Quota */}
+      <div
+        className="px-4 py-2.5 border-t border-[#E5E5E0] bg-[#FAFAF8] space-y-1.5 text-[11px] text-[#71717A] shrink-0"
+        title={
+          storageEstimate?.supported
+            ? `浏览器配额：${formatStorageBytes(storageEstimate.quotaBytes)}｜已用：${formatStorageBytes(storageEstimate.usageBytes)}｜剩余：${formatStorageBytes(storageEstimate.availableBytes)}`
+            : '仅保存于当前浏览器本地'
+        }
+      >
+        <div className="flex items-center gap-2">
+          <ShieldCheck className="w-3.5 h-3.5 text-[#0F766E] shrink-0" />
+          <span className="truncate">仅保存于当前浏览器本地</span>
+        </div>
+        {storageEstimate?.supported && (
+          <div className="space-y-1">
+            <div className="flex items-center justify-between gap-2 text-[10.5px] font-mono tabular-nums">
+              <span
+                className={
+                  storageEstimate.availableBytes < 120 * 1024 * 1024 ||
+                  storageEstimate.usageRatio >= 0.85
+                    ? 'text-amber-700 font-semibold'
+                    : 'text-[#52524E]'
+                }
+              >
+                已用 {formatStorageBytes(storageEstimate.usageBytes)}
+              </span>
+              <span className="text-[#71717A]">
+                剩余 {formatStorageBytes(storageEstimate.availableBytes)}
+              </span>
+            </div>
+            <div className="h-1 w-full rounded-full bg-[#E5E5E0] overflow-hidden">
+              <div
+                className={`h-full rounded-full transition-all ${
+                  storageEstimate.availableBytes < 120 * 1024 * 1024 ||
+                  storageEstimate.usageRatio >= 0.85
+                    ? 'bg-amber-500'
+                    : 'bg-[#0F766E]'
+                }`}
+                style={{
+                  width: `${Math.max(
+                    storageEstimate.usageBytes > 0 ? 2 : 0,
+                    Math.min(100, storageEstimate.usageRatio * 100)
+                  )}%`,
+                }}
+              />
+            </div>
+          </div>
+        )}
       </div>
     </aside>
   );

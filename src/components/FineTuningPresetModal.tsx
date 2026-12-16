@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   X,
   Plus,
@@ -10,23 +10,20 @@ import {
 import type { FineTuningPreset } from '../types';
 import type { PresetModalMode } from './LanguagePresetModal';
 import {
-  MAX_KEEP_WORDS,
+  MAX_CUSTOM_PROMPT_LENGTH,
   sanitizeCustomPrompt,
-  sanitizeKeepWords,
 } from '../utils/fineTuningPresets';
 
 interface FineTuningPresetModalProps {
   open: boolean;
   initialMode: PresetModalMode;
   editingPreset: FineTuningPreset | null;
-  prefill?: { keepWords: string[]; customPrompt: string };
-  currentKeepWords: string[];
+  prefill?: { customPrompt: string };
   currentCustomPrompt: string;
   presets: FineTuningPreset[];
   onSavePreset: (input: {
     id?: string;
     name: string;
-    keepWords: string[];
     customPrompt: string;
   }) => void;
   onDeletePreset: (id: string) => void;
@@ -39,7 +36,6 @@ export const FineTuningPresetModal: React.FC<FineTuningPresetModalProps> = ({
   initialMode,
   editingPreset,
   prefill,
-  currentKeepWords,
   currentCustomPrompt,
   presets,
   onSavePreset,
@@ -51,35 +47,28 @@ export const FineTuningPresetModal: React.FC<FineTuningPresetModalProps> = ({
   const [cameFromManage, setCameFromManage] = useState(false);
   const [activePresetId, setActivePresetId] = useState<string | undefined>(undefined);
   const [name, setName] = useState('');
-  const [draftKeepWords, setDraftKeepWords] = useState<string[]>([]);
-  const [tagDraft, setTagDraft] = useState('');
   const [draftCustomPrompt, setDraftCustomPrompt] = useState('');
   const [errorText, setErrorText] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-  const tagInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!open) return;
     setView(initialMode);
     setCameFromManage(false);
-    setTagDraft('');
     setErrorText('');
     setConfirmDeleteId(null);
 
     if (initialMode === 'edit' && editingPreset) {
       setActivePresetId(editingPreset.id);
       setName(editingPreset.name);
-      setDraftKeepWords(sanitizeKeepWords(editingPreset.keepWords));
       setDraftCustomPrompt(editingPreset.customPrompt || '');
     } else if (initialMode === 'create') {
       setActivePresetId(undefined);
       setName('');
-      setDraftKeepWords(sanitizeKeepWords(prefill?.keepWords ?? []));
       setDraftCustomPrompt(prefill?.customPrompt ?? '');
     } else {
       setActivePresetId(undefined);
       setName('');
-      setDraftKeepWords([]);
       setDraftCustomPrompt('');
     }
   }, [open, initialMode, editingPreset, prefill]);
@@ -95,40 +84,14 @@ export const FineTuningPresetModal: React.FC<FineTuningPresetModalProps> = ({
 
   if (!open) return null;
 
-  const reachedMaxTags = draftKeepWords.length >= MAX_KEEP_WORDS;
-  const hasCurrentInput =
-    sanitizeKeepWords(currentKeepWords).length > 0 ||
-    sanitizeCustomPrompt(currentCustomPrompt).length > 0;
-
-  const commitDraftTag = (raw: string): string[] => {
-    const cleaned = raw.trim().replace(/^["'“”‘’]+|["'“”‘’]+$/g, '').trim();
-    if (!cleaned) {
-      setTagDraft('');
-      return draftKeepWords;
-    }
-    if (draftKeepWords.includes(cleaned)) {
-      setTagDraft('');
-      return draftKeepWords;
-    }
-    if (draftKeepWords.length >= MAX_KEEP_WORDS) {
-      setErrorText(`不翻译内容最多添加 ${MAX_KEEP_WORDS} 个`);
-      return draftKeepWords;
-    }
-    const next = [...draftKeepWords, cleaned];
-    setDraftKeepWords(next);
-    setTagDraft('');
-    setErrorText('');
-    return next;
-  };
+  const hasCurrentInput = sanitizeCustomPrompt(currentCustomPrompt).length > 0;
 
   const enterCreateFromManage = () => {
     setCameFromManage(true);
     setView('create');
     setActivePresetId(undefined);
     setName('');
-    setDraftKeepWords(sanitizeKeepWords(currentKeepWords));
     setDraftCustomPrompt(currentCustomPrompt);
-    setTagDraft('');
     setErrorText('');
     setConfirmDeleteId(null);
   };
@@ -138,9 +101,7 @@ export const FineTuningPresetModal: React.FC<FineTuningPresetModalProps> = ({
     setView('edit');
     setActivePresetId(preset.id);
     setName(preset.name);
-    setDraftKeepWords(sanitizeKeepWords(preset.keepWords));
     setDraftCustomPrompt(preset.customPrompt || '');
-    setTagDraft('');
     setErrorText('');
     setConfirmDeleteId(null);
   };
@@ -152,18 +113,14 @@ export const FineTuningPresetModal: React.FC<FineTuningPresetModalProps> = ({
       setErrorText('请输入预设名称');
       return;
     }
-    const finalKeepWords = sanitizeKeepWords(
-      tagDraft.trim() ? commitDraftTag(tagDraft) : draftKeepWords
-    );
     const finalPrompt = sanitizeCustomPrompt(draftCustomPrompt);
-    if (finalKeepWords.length === 0 && !finalPrompt) {
-      setErrorText('请至少填写「不翻译内容」或「补充要求」中的一项');
+    if (!finalPrompt) {
+      setErrorText('请输入补充要求内容');
       return;
     }
     onSavePreset({
       id: view === 'edit' ? activePresetId : undefined,
       name: trimmedName,
-      keepWords: finalKeepWords,
       customPrompt: finalPrompt,
     });
     if (cameFromManage) {
@@ -220,15 +177,15 @@ export const FineTuningPresetModal: React.FC<FineTuningPresetModalProps> = ({
             <div className="min-w-0">
               <h3 className="text-[15px] font-semibold text-[#18181B] truncate">
                 {view === 'manage'
-                  ? '翻译微调预设管理'
+                  ? '补充要求预设管理'
                   : view === 'edit'
-                    ? '编辑翻译微调预设'
-                    : '新建翻译微调预设'}
+                    ? '编辑补充要求预设'
+                    : '新建补充要求预设'}
               </h3>
               <p className="text-[12px] text-[#71717A] mt-0.5 truncate">
                 {view === 'manage'
-                  ? `已保存 ${presets.length} 个预设，点击即可一键填充不翻译词与补充要求`
-                  : '保存常用品牌保留词与提示词要求，新建项目时可一键填充'}
+                  ? `已保存 ${presets.length} 个预设，点击即可一键填充补充要求`
+                  : '保存常用语气、风格或排版提示词，新建项目时可一键填充'}
               </p>
             </div>
           </div>
@@ -250,10 +207,10 @@ export const FineTuningPresetModal: React.FC<FineTuningPresetModalProps> = ({
                 <div className="py-12 text-center border border-dashed border-[#E5E5E0] rounded-xl bg-[#FAFAF8]">
                   <BookmarkCheck className="w-7 h-7 text-[#A1A1AA] mx-auto mb-2" />
                   <p className="text-[13px] font-medium text-[#3F3F46]">
-                    还没有保存的微调预设
+                    还没有保存的补充要求预设
                   </p>
                   <p className="text-[12px] text-[#71717A] mt-1">
-                    把固定的品牌名、术语和翻译语气要求存为预设，每次新建项目点一下即可复用
+                    把常用的翻译口吻与排版要求存为预设，每次新建项目点一下即可复用
                   </p>
                   <button
                     type="button"
@@ -272,39 +229,13 @@ export const FineTuningPresetModal: React.FC<FineTuningPresetModalProps> = ({
                       key={preset.id}
                       className="rounded-xl border border-[#E5E5E0] bg-[#FAFAF8] hover:border-[#CFCFC8] p-3 flex items-start justify-between gap-3 transition-colors"
                     >
-                      <div className="min-w-0 flex-1 space-y-1.5">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="text-[13.5px] font-semibold text-[#18181B] truncate">
-                            {preset.name}
-                          </span>
-                          {preset.keepWords.length > 0 && (
-                            <span className="text-[10.5px] font-mono px-1.5 py-0.5 rounded bg-white border border-[#E5E5E0] text-[#52524E]">
-                              保留词 {preset.keepWords.length}
-                            </span>
-                          )}
-                          {preset.customPrompt && (
-                            <span className="text-[10.5px] px-1.5 py-0.5 rounded bg-white border border-[#E5E5E0] text-[#52524E]">
-                              含补充要求
-                            </span>
-                          )}
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="text-[13.5px] font-semibold text-[#18181B] truncate">
+                          {preset.name}
                         </div>
-                        {preset.keepWords.length > 0 && (
-                          <div className="flex flex-wrap gap-1">
-                            {preset.keepWords.map((w, idx) => (
-                              <span
-                                key={`${w}-${idx}`}
-                                className="text-[11px] px-1.5 py-0.5 rounded bg-white border border-[#E5E5E0] text-[#3F3F46]"
-                              >
-                                {w}
-                              </span>
-                            ))}
-                          </div>
-                        )}
-                        {preset.customPrompt && (
-                          <p className="text-[12px] text-[#71717A] leading-relaxed line-clamp-2">
-                            {preset.customPrompt}
-                          </p>
-                        )}
+                        <p className="text-[12px] text-[#71717A] leading-relaxed line-clamp-2">
+                          {preset.customPrompt}
+                        </p>
                       </div>
 
                       <div className="flex items-center gap-1.5 shrink-0">
@@ -380,7 +311,7 @@ export const FineTuningPresetModal: React.FC<FineTuningPresetModalProps> = ({
                     setName(e.target.value);
                     if (errorText) setErrorText('');
                   }}
-                  placeholder="例如：App Store 品牌保留、电商大促口吻"
+                  placeholder="例如：App Store 简洁营销风、游戏大促口吻"
                   className="w-full px-3 py-2 text-[13px] bg-[#FAFAF8] border border-[#E5E5E0] rounded-lg focus:outline-none focus:border-[#0F766E] focus:bg-white"
                 />
               </div>
@@ -388,9 +319,9 @@ export const FineTuningPresetModal: React.FC<FineTuningPresetModalProps> = ({
               <div>
                 <div className="flex items-center justify-between gap-2 mb-1.5">
                   <label className="text-[12px] font-semibold text-[#3F3F46]">
-                    不翻译内容{' '}
+                    补充要求{' '}
                     <span className="font-mono font-normal text-[#71717A]">
-                      ({draftKeepWords.length}/{MAX_KEEP_WORDS})
+                      ({draftCustomPrompt.length}/{MAX_CUSTOM_PROMPT_LENGTH})
                     </span>
                   </label>
                   <div className="flex items-center gap-2 text-[11.5px]">
@@ -398,9 +329,7 @@ export const FineTuningPresetModal: React.FC<FineTuningPresetModalProps> = ({
                       <button
                         type="button"
                         onClick={() => {
-                          setDraftKeepWords(sanitizeKeepWords(currentKeepWords));
                           setDraftCustomPrompt(currentCustomPrompt);
-                          setTagDraft('');
                           setErrorText('');
                         }}
                         className="text-[#0F766E] hover:underline font-medium cursor-pointer"
@@ -408,14 +337,10 @@ export const FineTuningPresetModal: React.FC<FineTuningPresetModalProps> = ({
                         导入当前已填
                       </button>
                     )}
-                    {(draftKeepWords.length > 0 || draftCustomPrompt.trim()) && (
+                    {draftCustomPrompt.trim() && (
                       <button
                         type="button"
-                        onClick={() => {
-                          setDraftKeepWords([]);
-                          setDraftCustomPrompt('');
-                          setTagDraft('');
-                        }}
+                        onClick={() => setDraftCustomPrompt('')}
                         className="text-[#71717A] hover:text-[#18181B] cursor-pointer"
                       >
                         清空
@@ -423,79 +348,15 @@ export const FineTuningPresetModal: React.FC<FineTuningPresetModalProps> = ({
                     )}
                   </div>
                 </div>
-
-                <div
-                  onClick={() => !reachedMaxTags && tagInputRef.current?.focus()}
-                  className="w-full rounded-lg bg-[#FAFAF8] border border-[#E5E5E0] px-3 py-2 focus-within:border-[#0F766E] focus-within:bg-white"
-                >
-                  {draftKeepWords.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5 mb-2">
-                      {draftKeepWords.map((word, idx) => (
-                        <span
-                          key={`${word}-${idx}`}
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white border border-[#E2E2DC] text-[12px] text-[#18181B]"
-                        >
-                          <span>{word}</span>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setDraftKeepWords((prev) => prev.filter((_, i) => i !== idx));
-                            }}
-                            className="text-[#71717A] hover:text-[#18181B] cursor-pointer"
-                          >
-                            <X className="w-3 h-3" />
-                          </button>
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                  {!reachedMaxTags ? (
-                    <input
-                      ref={tagInputRef}
-                      type="text"
-                      value={tagDraft}
-                      onChange={(e) => setTagDraft(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          commitDraftTag(tagDraft);
-                        } else if (
-                          e.key === 'Backspace' &&
-                          tagDraft === '' &&
-                          draftKeepWords.length > 0
-                        ) {
-                          e.preventDefault();
-                          setDraftKeepWords((prev) => prev.slice(0, -1));
-                        }
-                      }}
-                      onBlur={() => {
-                        if (tagDraft.trim()) commitDraftTag(tagDraft);
-                      }}
-                      placeholder="输入品牌名/型号/固定术语，按回车添加..."
-                      className="w-full bg-transparent text-[12.5px] text-[#18181B] placeholder:text-[#A1A1AA] focus:outline-none"
-                    />
-                  ) : (
-                    <div className="text-[11px] text-[#71717A]">
-                      已达 {MAX_KEEP_WORDS} 个上限
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-[12px] font-semibold text-[#3F3F46] mb-1.5">
-                  补充要求
-                </label>
                 <textarea
                   rows={4}
+                  maxLength={MAX_CUSTOM_PROMPT_LENGTH}
                   value={draftCustomPrompt}
                   onChange={(e) => {
                     setDraftCustomPrompt(e.target.value);
                     if (errorText) setErrorText('');
                   }}
-                  placeholder="如：语气符合当地营销口吻、保留英文按钮缩写、长文本适当缩小字号防止溢出"
+                  placeholder="如：语气符合当地营销口吻、大标题简短有力、长文本适当缩小字号防止溢出"
                   className="w-full px-3 py-2 text-[12.5px] leading-relaxed bg-[#FAFAF8] border border-[#E5E5E0] rounded-lg focus:outline-none focus:border-[#0F766E] focus:bg-white resize-y"
                 />
               </div>

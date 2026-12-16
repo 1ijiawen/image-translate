@@ -3,10 +3,12 @@ import { X } from 'lucide-react';
 import type {
   FineTuningPreset,
   HistoryTask,
+  ImageTextExtraction,
+  LanguageItem,
   LanguagePreset,
+  LockedTranslationPlan,
   ModelSettings,
   ProbeModelsResponse,
-  ProviderId,
   RemoteModelsResponse,
   ResolutionTier,
   ServerConfig,
@@ -15,18 +17,14 @@ import type {
   UploadedImage,
 } from './types';
 import {
-  PROVIDER_DEFAULTS,
-  PROVIDER_ORDER,
-  applyProviderProfileToSettings,
+  DEFAULT_ARK_BASE_URL,
   carryOverAvailability,
-  getProfileFromSettings,
   hashCredentialFingerprint,
-  hasServerKeyForProvider,
+  hasServerApiKey,
   inferSupportedResolutions,
-  isProviderEnabled,
   mergeProbeResultsIntoModels,
-  normalizeProviderId,
   pickPreferredImageModel,
+  pickPreferredVisionModel,
 } from './utils/providers';
 import { MAX_SELECTED_LANGUAGES, findLanguageByCode } from './data/languages';
 import type { SampleImageItem } from './data/sampleImages';
@@ -37,10 +35,14 @@ import {
   saveHistoryResultAndMeta,
   deleteHistoryTask,
   clearAllHistoryTasks,
+  getBrowserStorageEstimate,
+  type BrowserStorageEstimate,
   type SaveHistoryResult,
 } from './utils/historyDb';
 import {
   alignImageToExactSize,
+  convertDataUriFormat,
+  inferImageFormatFromSource,
   measureImageDataUri,
   type SizeFitMode,
 } from './utils/imageResize';
@@ -52,7 +54,6 @@ import {
 import {
   loadFineTuningPresets,
   saveFineTuningPresets,
-  sanitizeKeepWords,
   sanitizeCustomPrompt,
 } from './utils/fineTuningPresets';
 import { TopNav } from './components/TopNav';
@@ -68,11 +69,15 @@ import { FineTuningPresetModal } from './components/FineTuningPresetModal';
 import { ModelSettingsModal } from './components/ModelSettingsModal';
 import { HistoryDrawer } from './components/HistoryDrawer';
 import { SourceImageLightbox } from './components/SourceImageLightbox';
+import {
+  CopyReviewModal,
+  type CopyReviewDraft,
+  type CopyReviewSession,
+} from './components/CopyReviewModal';
 
 const SETTINGS_STORAGE_KEY = 'image-translate-studio:settings:v1';
 const MODELS_CACHE_STORAGE_KEY = 'image-translate-studio:models-cache:v1';
 
-const normalizeKeepWords = sanitizeKeepWords;
 const ALLOWED_IMAGE_MIME_TYPES = new Set([
   'image/png',
   'image/jpeg',
@@ -89,47 +94,35 @@ function isSupportedImageFile(file: File): boolean {
   return ALLOWED_IMAGE_EXT_RE.test(file.name || '');
 }
 
-interface CachedProviderModelsEntry {
+interface CachedModelsEntry {
   credHash: string;
   updatedAt: number;
   data: RemoteModelsResponse;
 }
 
-function loadCachedRemoteModels(
-  saved: ModelSettings
-): Partial<Record<ProviderId, RemoteModelsResponse>> {
+// Cache payload keeps the `{ doubao: entry }` shape so caches written by earlier versions stay readable
+function loadCachedRemoteModels(saved: ModelSettings): RemoteModelsResponse | null {
   try {
     const raw = localStorage.getItem(MODELS_CACHE_STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as Partial<Record<ProviderId, CachedProviderModelsEntry>>;
-    const hydrated: Partial<Record<ProviderId, RemoteModelsResponse>> = {};
-    for (const pid of PROVIDER_ORDER) {
-      const entry = parsed?.[pid];
-      if (!entry?.data?.ok) continue;
-      const prof = getProfileFromSettings(saved, pid);
-      const expectedHash = hashCredentialFingerprint(pid, prof.apiKey, prof.baseUrl);
-      if (entry.credHash === expectedHash) {
-        hydrated[pid] = entry.data;
-      }
-    }
-    return hydrated;
+    if (!raw) return null;
+    const entry = (JSON.parse(raw) as { doubao?: CachedModelsEntry })?.doubao;
+    if (!entry?.data?.ok) return null;
+    const expectedHash = hashCredentialFingerprint(saved.apiKey, saved.baseUrl);
+    return entry.credHash === expectedHash ? entry.data : null;
   } catch {
-    return {};
+    return null;
   }
 }
 
 function saveCachedRemoteModels(
-  map: Partial<Record<ProviderId, RemoteModelsResponse>>,
+  data: RemoteModelsResponse | null,
   currentSettings: ModelSettings
 ) {
   try {
-    const payload: Partial<Record<ProviderId, CachedProviderModelsEntry>> = {};
-    for (const pid of PROVIDER_ORDER) {
-      const data = map[pid];
-      if (!data?.ok) continue;
-      const prof = getProfileFromSettings(currentSettings, pid);
-      payload[pid] = {
-        credHash: hashCredentialFingerprint(pid, prof.apiKey, prof.baseUrl),
+    const payload: { doubao?: CachedModelsEntry } = {};
+    if (data?.ok) {
+      payload.doubao = {
+        credHash: hashCredentialFingerprint(currentSettings.apiKey, currentSettings.baseUrl),
         updatedAt: Date.now(),
         data,
       };
@@ -141,10 +134,10 @@ function saveCachedRemoteModels(
 }
 
 const DEFAULT_SETTINGS: ModelSettings = {
-  provider: 'doubao',
   apiKey: '',
-  baseUrl: 'https://ark.cn-beijing.volces.com/api/v3',
+  baseUrl: DEFAULT_ARK_BASE_URL,
   imageModel: '',
+  visionModel: '',
   customImageModel: '',
   useCustomModel: false,
   watermark: false,
@@ -155,27 +148,28 @@ function loadSavedSettings(): ModelSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
     if (!raw) return DEFAULT_SETTINGS;
-    const parsed = JSON.parse(raw);
-    const provider = normalizeProviderId(parsed?.provider);
-    let merged: ModelSettings = {
-      ...DEFAULT_SETTINGS,
-      ...parsed,
-      provider,
-      baseUrl: parsed?.baseUrl || PROVIDER_DEFAULTS[provider].defaultBaseUrl,
+    const parsed = JSON.parse(raw) || {};
+    // Settings saved by older multi-provider versions: if another provider was active,
+    // fall back to the stored Ark profile (or an empty one).
+    const legacyProvider = String(parsed.provider || 'doubao').toLowerCase();
+    const source =
+      legacyProvider === 'doubao' ? parsed : (parsed.profiles?.doubao as Partial<ModelSettings>) || {};
+    const merged: ModelSettings = {
+      apiKey: String(source.apiKey || ''),
+      baseUrl: String(source.baseUrl || '') || DEFAULT_ARK_BASE_URL,
+      imageModel: String(source.imageModel || ''),
+      visionModel: String(source.visionModel || ''),
+      customImageModel: String(source.customImageModel || ''),
+      useCustomModel: Boolean(source.useCustomModel),
+      watermark: Boolean(parsed.watermark),
+      concurrency: Number(parsed.concurrency) || DEFAULT_SETTINGS.concurrency,
     };
-    // Saved provider is currently hidden -> switch to the Ark (doubao) profile
-    if (!isProviderEnabled(provider)) {
-      merged = applyProviderProfileToSettings(
-        merged,
-        'doubao',
-        getProfileFromSettings(merged, 'doubao')
-      );
-    }
-    if (!merged.apiKey || !merged.apiKey.trim()) {
+    if (!merged.apiKey.trim()) {
       return {
         ...merged,
         apiKey: '',
         imageModel: '',
+        visionModel: '',
         customImageModel: '',
         useCustomModel: false,
       };
@@ -236,33 +230,20 @@ export function App() {
 
   const [serverConfig, setServerConfig] = useState<ServerConfig | null>(null);
   const [settings, setSettings] = useState<ModelSettings>(loadSavedSettings);
-  const [remoteModelsByProvider, setRemoteModelsByProvider] = useState<
-    Partial<Record<ProviderId, RemoteModelsResponse>>
-  >(() => loadCachedRemoteModels(loadSavedSettings()));
-  const remoteModels = remoteModelsByProvider[settings.provider] || null;
-  const remoteModelsRef = useRef(remoteModelsByProvider);
-  remoteModelsRef.current = remoteModelsByProvider;
+  const [remoteModels, setRemoteModels] = useState<RemoteModelsResponse | null>(() =>
+    loadCachedRemoteModels(loadSavedSettings())
+  );
+  const remoteModelsRef = useRef(remoteModels);
+  remoteModelsRef.current = remoteModels;
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
   const storageNoticedTaskRef = useRef<string | null>(null);
-  const rateLimitUntilRef = useRef<number>(0);
 
-  const handleRemoteModelsLoaded = useCallback(
-    (providerId: ProviderId, res: RemoteModelsResponse | null) => {
-      setRemoteModelsByProvider((prev) => {
-        let next: Partial<Record<ProviderId, RemoteModelsResponse>>;
-        if (!res) {
-          next = { ...prev };
-          delete next[providerId];
-        } else {
-          next = { ...prev, [providerId]: res };
-        }
-        saveCachedRemoteModels(next, settingsRef.current);
-        return next;
-      });
-    },
-    []
-  );
+  const handleRemoteModelsLoaded = useCallback((res: RemoteModelsResponse | null) => {
+    remoteModelsRef.current = res;
+    setRemoteModels(res);
+    saveCachedRemoteModels(res, settingsRef.current);
+  }, []);
 
   const [mode, setMode] = useState<TranslationMode>('one-to-many');
   const [sourceImages, setSourceImages] = useState<UploadedImage[]>([]);
@@ -273,12 +254,37 @@ export function App() {
   const [matchSourceSize, setMatchSourceSize] = useState<boolean>(true);
   const [sizeFitMode, setSizeFitMode] = useState<SizeFitMode>('contain-stretch');
   const [countPerPair, setCountPerPair] = useState<number>(1);
-  const [keepWords, setKeepWords] = useState<string[]>([]);
   const [customPrompt, setCustomPrompt] = useState<string>('');
+  const [reviewCopyBeforeRender, setReviewCopyBeforeRender] = useState<boolean>(false);
+  const [copyReviewDialog, setCopyReviewDialog] = useState<{
+    session: CopyReviewSession;
+    resolve: (result: {
+      plans: Map<string, LockedTranslationPlan> | null;
+      draft: CopyReviewDraft;
+    }) => void;
+    onRetranslateLang: (lang: LanguageItem) => Promise<Record<string, string> | null>;
+  } | null>(null);
+  const extractionCacheRef = useRef<Map<string, ImageTextExtraction>>(new Map());
+  /** Cached translations per `${visionModel}::${keepKey}::${customPrompt}::${langCode}` */
+  const translationCacheRef = useRef<Map<string, Record<string, string>>>(new Map());
+  /** Cached keep-original flags per `${keepKey}::${sourceId}::${itemId}` */
+  const keepFlagsCacheRef = useRef<Map<string, boolean>>(new Map());
 
   const [results, setResults] = useState<TranslationResultItem[]>([]);
   const resultsRef = useRef<TranslationResultItem[]>(results);
-  resultsRef.current = results;
+  const commitResults = useCallback(
+    (
+      updater:
+        | TranslationResultItem[]
+        | ((prev: TranslationResultItem[]) => TranslationResultItem[])
+    ): TranslationResultItem[] => {
+      const next = typeof updater === 'function' ? updater(resultsRef.current) : updater;
+      resultsRef.current = next;
+      setResults(next);
+      return next;
+    },
+    []
+  );
   const [isGenerating, setIsGenerating] = useState(false);
   const [progressText, setProgressText] = useState('');
   const [loadingSampleId, setLoadingSampleId] = useState<string | null>(null);
@@ -303,7 +309,7 @@ export function App() {
     open: boolean;
     mode: PresetModalMode;
     editingPreset: FineTuningPreset | null;
-    prefill?: { keepWords: string[]; customPrompt: string };
+    prefill?: { customPrompt: string };
   }>({
     open: false,
     mode: 'manage',
@@ -314,9 +320,16 @@ export function App() {
   const [historySidebarOpen, setHistorySidebarOpen] = useState(true);
 
   const [historyItems, setHistoryItems] = useState<HistoryTask[]>([]);
+  const [storageEstimate, setStorageEstimate] = useState<BrowserStorageEstimate | null>(null);
   const [toast, setToast] = useState<{ type: 'info' | 'error' | 'success'; text: string } | null>(
     null
   );
+
+  const refreshStorageEstimate = useCallback(() => {
+    getBrowserStorageEstimate()
+      .then((est) => setStorageEstimate(est))
+      .catch(() => {});
+  }, []);
 
   const showToast = useCallback((text: string, type: 'info' | 'error' | 'success' = 'info') => {
     setToast({ type, text });
@@ -349,24 +362,25 @@ export function App() {
           ...prev,
           baseUrl: prev.baseUrl || cfg.defaults.baseUrl,
           imageModel: prev.imageModel || cfg.defaults.imageModel,
+          visionModel: prev.visionModel || cfg.defaults.visionModel || '',
         }));
       })
       .catch(() => {});
 
-    // Load private local browser history from IndexedDB
+    // Load private local browser history from IndexedDB & measure real storage quota
     getAllHistoryTasks()
       .then((items) => setHistoryItems(items))
       .catch(() => {});
-  }, []);
+    refreshStorageEstimate();
+  }, [refreshStorageEstimate]);
 
-  const activeHasServerKey = hasServerKeyForProvider(settings.provider, serverConfig);
+  const activeHasServerKey = hasServerApiKey(serverConfig);
 
-  // Fast auto-fetch available models when active provider has a Key, reusing persisted probed cache
+  // Fast auto-fetch available models when an API Key is configured, reusing persisted probed cache
   useEffect(() => {
-    const providerId = settings.provider;
     const hasKey = Boolean(settings.apiKey.trim() || activeHasServerKey);
     if (!hasKey) {
-      handleRemoteModelsLoaded(providerId, null);
+      handleRemoteModelsLoaded(null);
       return;
     }
 
@@ -375,17 +389,13 @@ export function App() {
     const applyAutoSelection = (data: RemoteModelsResponse) => {
       if (!data?.ok || cancelled) return;
       setSettings((prev) => {
-        if (prev.provider !== providerId) return prev;
         let nextImage = prev.imageModel;
+        let nextVision = prev.visionModel;
         let changed = false;
 
         if (!prev.useCustomModel) {
           if (data.imageModels.length > 0) {
-            const preferredImage = pickPreferredImageModel(
-              providerId,
-              data.imageModels,
-              data.probed
-            );
+            const preferredImage = pickPreferredImageModel(data.imageModels, data.probed);
             const currentInAll = data.imageModels.find((m) => m.id === prev.imageModel);
             const currentBlocked =
               currentInAll?.availability === 'not_open' ||
@@ -400,20 +410,28 @@ export function App() {
           }
         }
 
+        const visionList = data.visionModels || [];
+        if (visionList.length > 0) {
+          const preferredVision = pickPreferredVisionModel(visionList, data.probed);
+          const currVisionInList = visionList.find((m) => m.id === prev.visionModel);
+          const currVisionBlocked =
+            currVisionInList?.availability === 'not_open' ||
+            currVisionInList?.availability === 'unavailable';
+          if (
+            !prev.visionModel ||
+            !currVisionInList ||
+            (data.probed && currVisionBlocked && preferredVision)
+          ) {
+            nextVision = preferredVision ? preferredVision.id : '';
+            if (nextVision !== prev.visionModel) changed = true;
+          }
+        }
+
         if (!changed) return prev;
         const updated: ModelSettings = {
           ...prev,
           imageModel: nextImage,
-          profiles: {
-            ...(prev.profiles || {}),
-            [providerId]: {
-              apiKey: prev.apiKey,
-              baseUrl: prev.baseUrl,
-              imageModel: nextImage,
-              customImageModel: prev.customImageModel,
-              useCustomModel: prev.useCustomModel,
-            },
-          },
+          visionModel: nextVision,
         };
         try {
           localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(updated));
@@ -429,29 +447,28 @@ export function App() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          provider: providerId,
           apiKey: settings.apiKey,
           baseUrl: settings.baseUrl,
           imageModelIds: baseData.imageModels.map((m) => m.id),
+          visionModelIds: (baseData.visionModels || []).map((m) => m.id),
         }),
       });
       const probeData: ProbeModelsResponse = await probeRes.json();
       if (cancelled || !probeData?.ok) return;
       const merged = mergeProbeResultsIntoModels(baseData, probeData.results || {});
-      handleRemoteModelsLoaded(providerId, merged);
+      handleRemoteModelsLoaded(merged);
       applyAutoSelection(merged);
     };
 
     (async () => {
       try {
-        const existing = remoteModelsRef.current[providerId];
-        if (existing?.ok) {
+        const existing = remoteModelsRef.current;
+        if (existing?.ok && Array.isArray(existing.visionModels)) {
           if (existing.probed) {
-            // Already fetched & probed for these credentials — preserve persisted statuses
+            applyAutoSelection(existing);
             return;
           }
-          // Saved while probing was still in flight: resume probing directly
-          if (existing.imageModels.length > 0) {
+          if (existing.imageModels.length > 0 || existing.visionModels.length > 0) {
             await runBackgroundProbe(existing);
           }
           return;
@@ -461,7 +478,6 @@ export function App() {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            provider: providerId,
             apiKey: settings.apiKey,
             baseUrl: settings.baseUrl,
             probe: false,
@@ -470,10 +486,14 @@ export function App() {
         const rawData: RemoteModelsResponse = await res.json();
         if (cancelled) return;
         const data = carryOverAvailability(rawData, existing);
-        handleRemoteModelsLoaded(providerId, data);
+        handleRemoteModelsLoaded(data);
         applyAutoSelection(data);
 
-        if (data.ok && !data.probed && data.imageModels.length > 0) {
+        if (
+          data.ok &&
+          !data.probed &&
+          (data.imageModels.length > 0 || (data.visionModels || []).length > 0)
+        ) {
           await runBackgroundProbe(data);
         }
       } catch {
@@ -484,28 +504,25 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [settings.apiKey, settings.baseUrl, settings.provider, activeHasServerKey, handleRemoteModelsLoaded]);
+  }, [settings.apiKey, settings.baseUrl, activeHasServerKey, handleRemoteModelsLoaded]);
 
   const handleSaveSettings = useCallback(
     (next: ModelSettings) => {
-      const providerId = normalizeProviderId(next.provider);
-      const hasKey = Boolean(
-        next.apiKey.trim() || hasServerKeyForProvider(providerId, serverConfig)
-      );
+      const hasKey = Boolean(next.apiKey.trim() || hasServerApiKey(serverConfig));
       const sanitized: ModelSettings = hasKey
-        ? { ...next, provider: providerId }
+        ? next
         : {
             ...next,
-            provider: providerId,
             apiKey: '',
             imageModel: '',
+            visionModel: '',
             customImageModel: '',
             useCustomModel: false,
           };
       settingsRef.current = sanitized;
       setSettings(sanitized);
       if (!hasKey) {
-        handleRemoteModelsLoaded(providerId, null);
+        handleRemoteModelsLoaded(null);
       } else {
         saveCachedRemoteModels(remoteModelsRef.current, sanitized);
       }
@@ -531,7 +548,7 @@ export function App() {
         setSourceImages([]);
         setActivePreviewId(null);
         setActiveTaskId(null);
-        setResults([]);
+        commitResults([]);
         setSelectedLangCodes([]);
       } else if (nextMode === 'one-to-many' && sourceImages.length > 1) {
         setSourceImages((prev) => (prev[0] ? [prev[0]] : []));
@@ -539,7 +556,7 @@ export function App() {
       }
       setMode(nextMode);
     },
-    [isGenerating, mode, results.length, activeTaskId, sourceImages]
+    [isGenerating, mode, results.length, activeTaskId, sourceImages, commitResults]
   );
 
   const handleSelectFiles = useCallback(
@@ -597,7 +614,7 @@ export function App() {
         setSourceImages([loadedImages[0]]);
         setActivePreviewId(loadedImages[0].id);
         setActiveTaskId(null);
-        setResults([]);
+        commitResults([]);
         setSelectedLangCodes([]);
         showToast(`已加载图片「${loadedImages[0].name}」${extraNote}`, 'success');
       } else {
@@ -605,14 +622,14 @@ export function App() {
         setSourceImages(loadedImages);
         setActivePreviewId(loadedImages[0].id);
         setActiveTaskId(null);
-        setResults([]);
+        commitResults([]);
         showToast(
           `已导入 ${loadedImages.length} 张图片，自动切换至「多图模式」${extraNote}`,
           'success'
         );
       }
     },
-    [isGenerating, showToast]
+    [isGenerating, showToast, commitResults]
   );
 
   const handleLoadSampleImage = useCallback(
@@ -643,7 +660,7 @@ export function App() {
         setSourceImages([]);
         setActivePreviewId(null);
         setActiveTaskId(null);
-        setResults([]);
+        commitResults([]);
         return;
       }
       setSourceImages((prev) => {
@@ -654,9 +671,9 @@ export function App() {
         }
         return next;
       });
-      setResults((prev) => prev.filter((r) => r.sourceImageId !== id));
+      commitResults((prev) => prev.filter((r) => r.sourceImageId !== id));
     },
-    [isGenerating, mode]
+    [isGenerating, mode, commitResults]
   );
 
   const handleClearSourceImages = useCallback(() => {
@@ -664,8 +681,8 @@ export function App() {
     setSourceImages([]);
     setActivePreviewId(null);
     setActiveTaskId(null);
-    setResults([]);
-  }, [isGenerating]);
+    commitResults([]);
+  }, [isGenerating, commitResults]);
 
   // Global clipboard paste (single image)
   useEffect(() => {
@@ -758,20 +775,18 @@ export function App() {
 
   const handleApplyFineTuningPreset = useCallback(
     (preset: FineTuningPreset) => {
-      setKeepWords(sanitizeKeepWords(preset.keepWords));
       setCustomPrompt(sanitizeCustomPrompt(preset.customPrompt));
-      showToast(`已应用微调预设「${preset.name}」`, 'success');
+      showToast(`已应用补充要求预设「${preset.name}」`, 'success');
     },
     [showToast]
   );
 
   const handleSaveFineTuningPreset = useCallback(
-    (input: { id?: string; name: string; keepWords: string[]; customPrompt: string }) => {
+    (input: { id?: string; name: string; customPrompt: string }) => {
       const now = Date.now();
       const cleanName = input.name.trim();
-      const cleanWords = sanitizeKeepWords(input.keepWords);
       const cleanPrompt = sanitizeCustomPrompt(input.customPrompt);
-      if (!cleanName || (cleanWords.length === 0 && !cleanPrompt)) return;
+      if (!cleanName || !cleanPrompt) return;
 
       setFineTuningPresets((prev) => {
         let next: FineTuningPreset[];
@@ -781,7 +796,6 @@ export function App() {
               ? {
                   ...p,
                   name: cleanName,
-                  keepWords: cleanWords,
                   customPrompt: cleanPrompt,
                   updatedAt: now,
                 }
@@ -791,7 +805,6 @@ export function App() {
           const created: FineTuningPreset = {
             id: `ft_preset_${now}_${Math.random().toString(36).slice(2, 7)}`,
             name: cleanName,
-            keepWords: cleanWords,
             customPrompt: cleanPrompt,
             createdAt: now,
             updatedAt: now,
@@ -802,7 +815,7 @@ export function App() {
         return next;
       });
       showToast(
-        input.id ? `已更新微调预设「${cleanName}」` : `已保存微调预设「${cleanName}」`,
+        input.id ? `已更新补充要求预设「${cleanName}」` : `已保存补充要求预设「${cleanName}」`,
         'success'
       );
     },
@@ -816,7 +829,7 @@ export function App() {
         saveFineTuningPresets(next);
         return next;
       });
-      showToast('已删除微调预设', 'info');
+      showToast('已删除补充要求预设', 'info');
     },
     [showToast]
   );
@@ -834,12 +847,14 @@ export function App() {
     ? settings.customImageModel.trim() || settings.imageModel
     : settings.imageModel;
 
-  const switchableModels = useMemo(() => {
-    if (!remoteModels?.ok) return [];
-    return remoteModels.imageModels.filter(
-      (m) => m.availability !== 'not_open' && m.availability !== 'unavailable'
-    );
-  }, [remoteModels]);
+  const effectiveVisionModel = useMemo(() => {
+    const chosen = (settings.visionModel || '').trim();
+    if (chosen) return chosen;
+    const fromServer = (serverConfig?.defaults?.visionModel || '').trim();
+    if (fromServer) return fromServer;
+    const visionList = remoteModels?.ok ? remoteModels.visionModels || [] : [];
+    return pickPreferredVisionModel(visionList, remoteModels?.probed)?.id || '';
+  }, [settings.visionModel, serverConfig, remoteModels]);
 
   // Dynamically determine supported resolutions for the currently selected model
   const supportedResolutions = useMemo<ResolutionTier[]>(() => {
@@ -850,15 +865,8 @@ export function App() {
       return remoteMatch.supportedResolutions;
     }
 
-    const presetMatch = serverConfig?.providers
-      .flatMap((p) => p.imageModels)
-      .find((m) => m.id === effectiveImageModel);
-    if (presetMatch?.supportedResolutions && presetMatch.supportedResolutions.length > 0) {
-      return presetMatch.supportedResolutions;
-    }
-
-    return inferSupportedResolutions(settings.provider, effectiveImageModel);
-  }, [effectiveImageModel, remoteModels, serverConfig, settings.provider]);
+    return inferSupportedResolutions(effectiveImageModel);
+  }, [effectiveImageModel, remoteModels]);
 
   // Automatically keep selected resolution valid when switching models
   useEffect(() => {
@@ -870,23 +878,313 @@ export function App() {
     }
   }, [supportedResolutions, resolution]);
 
+  const prepareSmartLockedPlans = useCallback(
+    async (
+      itemsToRun: TranslationResultItem[],
+      allowInteractiveReview = false,
+      customPromptOverride?: string
+    ): Promise<Map<string, LockedTranslationPlan> | null> => {
+      const plans = new Map<string, LockedTranslationPlan>();
+      if (!effectiveVisionModel || itemsToRun.length === 0) return plans;
+      const effectiveCustomPrompt =
+        customPromptOverride !== undefined ? customPromptOverride : customPrompt;
+
+      const uniqueSources = new Map<string, UploadedImage>();
+      const uniqueLanguages = new Map<string, LanguageItem>();
+      for (const item of itemsToRun) {
+        if (!uniqueSources.has(item.sourceImageId)) {
+          const fromState = sourceImages.find((s) => s.id === item.sourceImageId);
+          uniqueSources.set(
+            item.sourceImageId,
+            fromState || {
+              id: item.sourceImageId,
+              name: item.sourceImageName,
+              dataUri: item.sourceDataUri,
+              width: item.sourceWidth || activeSourceImage?.width || 0,
+              height: item.sourceHeight || activeSourceImage?.height || 0,
+              sizeBytes: 0,
+            }
+          );
+        }
+        if (!uniqueLanguages.has(item.language.code)) {
+          uniqueLanguages.set(item.language.code, item.language);
+        }
+      }
+
+      const sourceList = Array.from(uniqueSources.values());
+      const languageList = Array.from(uniqueLanguages.values());
+      const extractionsBySource: Record<string, ImageTextExtraction> = {};
+
+      // Phase 1: Layout-agnostic VLM text & scene extraction (cached per source image)
+      for (let i = 0; i < sourceList.length; i++) {
+        const src = sourceList[i];
+        setProgressText(`识别图文案 ${i + 1}/${sourceList.length}...`);
+        const cacheKey = `${effectiveVisionModel}::${src.id}`;
+
+        let extraction = extractionCacheRef.current.get(cacheKey);
+        if (!extraction) {
+          const res = await fetch('/api/extract-texts', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              apiKey: settings.apiKey,
+              baseUrl: settings.baseUrl,
+              visionModel: effectiveVisionModel,
+              imageDataUri: src.dataUri,
+            }),
+          });
+          const parsed = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            throw new Error(parsed?.error || `图片文案提取失败 (${res.status})`);
+          }
+          extraction = {
+            appContext: String(parsed?.appContext || ''),
+            textItems: Array.isArray(parsed?.textItems) ? parsed.textItems : [],
+            model: parsed?.model,
+          };
+          extractionCacheRef.current.set(cacheKey, extraction);
+        }
+        extractionsBySource[src.id] = extraction;
+      }
+
+      // Phase 2: Context-aware, batch-balanced idiomatic translation across all target languages
+      const textItemsToTranslate: Array<{
+        id: string;
+        role: string;
+        text: string;
+        lines?: number;
+        hint?: string;
+      }> = [];
+
+      for (const src of sourceList) {
+        const ext = extractionsBySource[src.id];
+        for (const item of ext?.textItems || []) {
+          if (!item.keepOriginal) {
+            textItemsToTranslate.push({
+              id: `${src.id}::${item.id}`,
+              role: item.role,
+              text: item.text,
+              lines: item.lines,
+              hint: item.reason,
+            });
+          }
+        }
+      }
+
+      const trContextKey = `${effectiveVisionModel}::${effectiveCustomPrompt.trim()}`;
+      const mergedAppContext = Array.from(
+        new Set(
+          sourceList
+            .map((src) => extractionsBySource[src.id]?.appContext || '')
+            .filter(Boolean)
+        )
+      ).join('；');
+
+      const fetchTranslationsForLanguages = async (
+        langsToFetch: LanguageItem[]
+      ): Promise<Record<string, Record<string, string>>> => {
+        const trRes = await fetch('/api/translate-texts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            apiKey: settings.apiKey,
+            baseUrl: settings.baseUrl,
+            visionModel: effectiveVisionModel,
+            items: textItemsToTranslate,
+            targetLanguages: langsToFetch,
+            customPrompt: effectiveCustomPrompt,
+            appContext: mergedAppContext,
+          }),
+        });
+        const trJson = await trRes.json().catch(() => ({}));
+        if (!trRes.ok) {
+          throw new Error(trJson?.error || `文案批量翻译失败 (${trRes.status})`);
+        }
+        return (trJson?.translations || {}) as Record<string, Record<string, string>>;
+      };
+
+      const translationsByLang: Record<string, Record<string, string>> = {};
+      if (textItemsToTranslate.length > 0) {
+        const langsMissingCache: LanguageItem[] = [];
+        for (const lang of languageList) {
+          const langCacheKey = `${trContextKey}::${lang.code}`;
+          const cachedMap = translationCacheRef.current.get(langCacheKey);
+          const allCovered =
+            Boolean(cachedMap) &&
+            textItemsToTranslate.every((item) => item.id in (cachedMap || {}));
+          if (allCovered && cachedMap) {
+            translationsByLang[lang.code] = { ...cachedMap };
+          } else {
+            langsMissingCache.push(lang);
+          }
+        }
+
+        if (langsMissingCache.length > 0) {
+          setProgressText(`意译 ${langsMissingCache.length} 种语言文案...`);
+          const fetched = await fetchTranslationsForLanguages(langsMissingCache);
+          for (const lang of langsMissingCache) {
+            const langCacheKey = `${trContextKey}::${lang.code}`;
+            const prevCached = translationCacheRef.current.get(langCacheKey) || {};
+            const freshMap = fetched[lang.code] || {};
+            // Keep any previously cached/edited items while filling newly missing items
+            const mergedMap: Record<string, string> = { ...freshMap, ...prevCached };
+            translationCacheRef.current.set(langCacheKey, mergedMap);
+            translationsByLang[lang.code] = { ...mergedMap };
+          }
+        }
+      }
+
+      // Restore any previously edited keep-original overrides
+      const initialKeepFlags: Record<string, boolean> = {};
+      for (const src of sourceList) {
+        const ext = extractionsBySource[src.id];
+        for (const item of ext?.textItems || []) {
+          const itemKey = `${src.id}::${item.id}`;
+          const cachedFlag = keepFlagsCacheRef.current.get(itemKey);
+          if (cachedFlag !== undefined) {
+            initialKeepFlags[itemKey] = cachedFlag;
+          }
+        }
+      }
+
+      const saveReviewDraftToCache = (draft: CopyReviewDraft) => {
+        for (const lang of languageList) {
+          const editedMap = draft.translationsByLang[lang.code];
+          if (editedMap) {
+            const langCacheKey = `${trContextKey}::${lang.code}`;
+            const prevCached = translationCacheRef.current.get(langCacheKey) || {};
+            translationCacheRef.current.set(langCacheKey, { ...prevCached, ...editedMap });
+          }
+        }
+        for (const [itemKey, flag] of Object.entries(draft.keepFlags)) {
+          keepFlagsCacheRef.current.set(itemKey, Boolean(flag));
+        }
+      };
+
+      // Optional interactive pre-render copy review
+      if (allowInteractiveReview && reviewCopyBeforeRender && textItemsToTranslate.length > 0) {
+        setProgressText('等待核对译文...');
+        const reviewResult = await new Promise<{
+          plans: Map<string, LockedTranslationPlan> | null;
+          draft: CopyReviewDraft;
+        }>((resolve) => {
+          setCopyReviewDialog({
+            session: {
+              sources: sourceList,
+              languages: languageList,
+              extractionsBySource,
+              translationsByLang,
+              initialKeepFlags,
+            },
+            resolve,
+            onRetranslateLang: async (lang: LanguageItem) => {
+              try {
+                const fresh = await fetchTranslationsForLanguages([lang]);
+                const freshMap = fresh[lang.code] || {};
+                const langCacheKey = `${trContextKey}::${lang.code}`;
+                const prevCached = translationCacheRef.current.get(langCacheKey) || {};
+                const updatedMap = { ...prevCached, ...freshMap };
+                translationCacheRef.current.set(langCacheKey, updatedMap);
+                return freshMap;
+              } catch (err) {
+                showToast(
+                  err instanceof Error ? err.message : `重新翻译 ${lang.name} 失败`,
+                  'error'
+                );
+                return null;
+              }
+            },
+          });
+        });
+        setCopyReviewDialog(null);
+        saveReviewDraftToCache(reviewResult.draft);
+        return reviewResult.plans;
+      }
+
+      for (const src of sourceList) {
+        const ext = extractionsBySource[src.id];
+        const items = ext?.textItems || [];
+        for (const lang of languageList) {
+          const langMap = translationsByLang[lang.code] || {};
+          const translations: LockedTranslationPlan['translations'] = [];
+          const keepOriginalTerms: string[] = [];
+
+          for (const item of items) {
+            const itemKey = `${src.id}::${item.id}`;
+            const isKeep =
+              itemKey in initialKeepFlags ? initialKeepFlags[itemKey] : Boolean(item.keepOriginal);
+            if (isKeep) {
+              keepOriginalTerms.push(item.text);
+            } else {
+              const target = String(langMap[itemKey] || '').trim();
+              if (target && target !== item.text) {
+                translations.push({
+                  source: item.text,
+                  target,
+                  role: item.role,
+                });
+              } else {
+                keepOriginalTerms.push(item.text);
+              }
+            }
+          }
+
+          plans.set(`${src.id}::${lang.code}`, {
+            translations,
+            keepOriginalTerms,
+          });
+        }
+      }
+
+      return plans;
+    },
+    [
+      effectiveVisionModel,
+      sourceImages,
+      activeSourceImage,
+      settings.apiKey,
+      settings.baseUrl,
+      customPrompt,
+      reviewCopyBeforeRender,
+      showToast,
+    ]
+  );
+
   const translateSingleItem = useCallback(
-    async (item: TranslationResultItem, modelOverride?: string): Promise<TranslationResultItem> => {
+    async (
+      item: TranslationResultItem,
+      modelOverride?: string,
+      lockedPlan?: LockedTranslationPlan,
+      options?: {
+        customPromptOverride?: string;
+        matchSourceSizeOverride?: boolean;
+        sizeFitModeOverride?: SizeFitMode;
+      }
+    ): Promise<TranslationResultItem> => {
+      const startedAt = Date.now();
       const modelToUse = (modelOverride && modelOverride.trim()) || effectiveImageModel;
+      const effectiveCustomPrompt =
+        options?.customPromptOverride !== undefined ? options.customPromptOverride : customPrompt;
+      const effectiveMatchSourceSize =
+        options?.matchSourceSizeOverride !== undefined
+          ? options.matchSourceSizeOverride
+          : matchSourceSize;
+      const effectiveSizeFitMode =
+        options?.sizeFitModeOverride !== undefined ? options.sizeFitModeOverride : sizeFitMode;
       const remoteMatch = remoteModels?.ok
         ? remoteModels.allModels.find((m) => m.id === modelToUse)
         : undefined;
       const tiers =
         remoteMatch?.supportedResolutions && remoteMatch.supportedResolutions.length > 0
           ? remoteMatch.supportedResolutions
-          : inferSupportedResolutions(settings.provider, modelToUse);
+          : inferSupportedResolutions(modelToUse);
       const resolvedTier: ResolutionTier = tiers.includes(item.resolution)
         ? item.resolution
         : tiers.includes('1K')
           ? '1K'
           : tiers[0] || item.resolution;
 
-      setResults((prev) =>
+      commitResults((prev) =>
         prev.map((r) =>
           r.id === item.id
             ? { ...r, status: 'loading', error: undefined, resolution: resolvedTier }
@@ -896,97 +1194,50 @@ export function App() {
 
       const targetWidth = item.sourceWidth || activeSourceImage?.width || 0;
       const targetHeight = item.sourceHeight || activeSourceImage?.height || 0;
+      const hasLockedPlan = Boolean(lockedPlan && lockedPlan.translations.length > 0);
 
       try {
-        const MAX_RATE_LIMIT_RETRIES = 2;
-        const BACKOFF_DELAYS_MS = [2500, 6500];
-        let data: {
-          outputUrl: string;
-          remoteUrl?: string;
-          prompt?: string;
-          model?: string;
-          durationMs?: number;
-          error?: string;
-          isRateLimit?: boolean;
-          retryAfterMs?: number;
-        } | null = null;
+        const res = await fetch('/api/translate-image', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            apiKey: settings.apiKey,
+            baseUrl: settings.baseUrl,
+            imageModel: modelToUse,
+            imageDataUri: item.sourceDataUri,
+            targetLanguage: item.language,
+            resolution: resolvedTier,
+            sourceWidth: targetWidth,
+            sourceHeight: targetHeight,
+            matchSourceSize: effectiveMatchSourceSize,
+            watermark: false,
+            customPrompt: effectiveCustomPrompt,
+            lockedPlan: hasLockedPlan ? lockedPlan : null,
+          }),
+        });
 
-        for (let attempt = 0; attempt <= MAX_RATE_LIMIT_RETRIES; attempt++) {
-          const cooldownWait = rateLimitUntilRef.current - Date.now();
-          if (cooldownWait > 0) {
-            await new Promise((resolve) => setTimeout(resolve, cooldownWait));
-          }
-
-          const res = await fetch('/api/translate-image', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              provider: settings.provider,
-              apiKey: settings.apiKey,
-              baseUrl: settings.baseUrl,
-              imageModel: modelToUse,
-              imageDataUri: item.sourceDataUri,
-              targetLanguage: item.language,
-              resolution: resolvedTier,
-              sourceWidth: targetWidth,
-              sourceHeight: targetHeight,
-              matchSourceSize,
-              watermark: false,
-              keepWords,
-              customPrompt,
-            }),
-          });
-
-          const parsed = await res.json().catch(() => ({}));
-          if (res.ok) {
-            data = parsed;
-            break;
-          }
-
+        const parsed = await res.json().catch(() => ({}));
+        if (!res.ok) {
           const errMsg = String(parsed?.error || `HTTP ${res.status}`);
           const isRateLimit =
             res.status === 429 ||
             Boolean(parsed?.isRateLimit) ||
             errMsg.includes('[429]') ||
             errMsg.toLowerCase().includes('ratelimit');
-
-          if (isRateLimit && attempt < MAX_RATE_LIMIT_RETRIES) {
-            const serverWait = Number(parsed?.retryAfterMs) || 0;
-            const baseDelay =
-              serverWait > 0 ? Math.min(serverWait, 20000) : BACKOFF_DELAYS_MS[attempt] || 6500;
-            const waitMs = baseDelay + Math.floor(Math.random() * 600);
-            rateLimitUntilRef.current = Math.max(rateLimitUntilRef.current, Date.now() + waitMs);
-            setResults((prev) =>
-              prev.map((r) =>
-                r.id === item.id
-                  ? {
-                      ...r,
-                      status: 'loading',
-                      error: `触发 429 限流，${Math.ceil(waitMs / 1000)}s 后自动重试 (${attempt + 1}/${MAX_RATE_LIMIT_RETRIES})...`,
-                    }
-                  : r
-              )
-            );
-            await new Promise((resolve) => setTimeout(resolve, waitMs));
-            setResults((prev) =>
-              prev.map((r) =>
-                r.id === item.id ? { ...r, status: 'loading', error: undefined } : r
-              )
-            );
-            continue;
-          }
-
           if (isRateLimit) {
             throw new Error(
-              `自动退避重试 ${MAX_RATE_LIMIT_RETRIES} 次后仍触发频率限制 [429]，建议调低并发或换用 5-0-flash：${errMsg}`
+              `触发接口频率限制 [429]，可稍后点击「重试」或「重试全部失败」：${errMsg}`
             );
           }
           throw new Error(errMsg);
         }
 
-        if (!data) {
-          throw new Error('翻译请求未返回有效结果');
-        }
+        const data: {
+          outputUrl: string;
+          prompt?: string;
+          model?: string;
+          durationMs?: number;
+        } = parsed;
 
         let finalOutputUrl: string = data.outputUrl;
         let outputWidth: number | undefined;
@@ -994,12 +1245,15 @@ export function App() {
         let rawOutputWidth: number | undefined;
         let rawOutputHeight: number | undefined;
 
-        if (matchSourceSize && targetWidth > 0 && targetHeight > 0) {
+        const targetFormat = inferImageFormatFromSource(item.sourceDataUri, item.sourceImageName);
+
+        if (effectiveMatchSourceSize && targetWidth > 0 && targetHeight > 0) {
           const aligned = await alignImageToExactSize(
             data.outputUrl,
             targetWidth,
             targetHeight,
-            sizeFitMode
+            effectiveSizeFitMode,
+            targetFormat
           );
           finalOutputUrl = aligned.dataUri;
           outputWidth = aligned.width;
@@ -1007,7 +1261,9 @@ export function App() {
           rawOutputWidth = aligned.rawWidth;
           rawOutputHeight = aligned.rawHeight;
         } else {
-          const measured = await measureImageDataUri(data.outputUrl);
+          const converted = await convertDataUriFormat(data.outputUrl, targetFormat);
+          finalOutputUrl = converted.dataUri;
+          const measured = await measureImageDataUri(finalOutputUrl);
           if (measured.width > 0 && measured.height > 0) {
             outputWidth = measured.width;
             outputHeight = measured.height;
@@ -1026,25 +1282,20 @@ export function App() {
           outputHeight,
           rawOutputWidth,
           rawOutputHeight,
-          remoteUrl: data.remoteUrl,
           prompt: data.prompt,
           model: data.model || modelToUse,
-          durationMs: data.durationMs,
+          durationMs: data.durationMs || Date.now() - startedAt,
+          excluded: false,
         };
-        setResults((prev) => {
-          const next = prev.map((r) => (r.id === item.id ? updated : r));
-          resultsRef.current = next;
-          return next;
-        });
+        commitResults((prev) => prev.map((r) => (r.id === item.id ? updated : r)));
         return updated;
       } catch (err) {
         const msg = err instanceof Error ? err.message : '翻译请求失败';
         const isNotOpen =
           msg.includes('ModelNotOpen') || msg.includes('has not activated the model');
         if (isNotOpen) {
-          setRemoteModelsByProvider((prevMap) => {
-            const prev = prevMap[settings.provider];
-            if (!prev || !prev.ok) return prevMap;
+          setRemoteModels((prev) => {
+            if (!prev || !prev.ok) return prev;
             const markNotOpen = (list: typeof prev.imageModels) =>
               list.map((m) =>
                 m.id === modelToUse
@@ -1055,14 +1306,14 @@ export function App() {
                     }
                   : m
               );
-            return {
-              ...prevMap,
-              [settings.provider]: {
-                ...prev,
-                imageModels: markNotOpen(prev.imageModels),
-                allModels: markNotOpen(prev.allModels),
-              },
+            const next = {
+              ...prev,
+              imageModels: markNotOpen(prev.imageModels),
+              allModels: markNotOpen(prev.allModels),
             };
+            remoteModelsRef.current = next;
+            saveCachedRemoteModels(next, settingsRef.current);
+            return next;
           });
         }
         const failed: TranslationResultItem = {
@@ -1071,11 +1322,7 @@ export function App() {
           status: 'error',
           error: msg,
         };
-        setResults((prev) => {
-          const next = prev.map((r) => (r.id === item.id ? failed : r));
-          resultsRef.current = next;
-          return next;
-        });
+        commitResults((prev) => prev.map((r) => (r.id === item.id ? failed : r)));
         return failed;
       }
     },
@@ -1083,34 +1330,27 @@ export function App() {
       settings,
       effectiveImageModel,
       remoteModels,
-      keepWords,
       customPrompt,
       activeSourceImage,
       matchSourceSize,
       sizeFitMode,
+      commitResults,
     ]
   );
 
   const handleHistorySaveResult = useCallback(
     (taskId: string, saveRes: SaveHistoryResult) => {
       setHistoryItems(saveRes.items);
-      if (storageNoticedTaskRef.current !== taskId) {
-        if (saveRes.prunedForQuotaCount > 0) {
-          storageNoticedTaskRef.current = taskId;
-          showToast(
-            `浏览器本地存储空间不足，已自动清理 ${saveRes.prunedForQuotaCount} 条最早的历史记录，建议生成后及时打包下载`,
-            'info'
-          );
-        } else if (saveRes.prunedForLimitCount > 0) {
-          storageNoticedTaskRef.current = taskId;
-          showToast(
-            `本地历史已达上限（30 条），已自动清理 ${saveRes.prunedForLimitCount} 条最早记录`,
-            'info'
-          );
-        }
+      refreshStorageEstimate();
+      if (storageNoticedTaskRef.current !== taskId && saveRes.prunedForQuotaCount > 0) {
+        storageNoticedTaskRef.current = taskId;
+        showToast(
+          `浏览器本地存储空间不足，已自动清理 ${saveRes.prunedForQuotaCount} 条最早的历史记录，建议生成后及时打包下载`,
+          'info'
+        );
       }
     },
-    [showToast]
+    [showToast, refreshStorageEstimate]
   );
 
   const buildHistoryMeta = useCallback(
@@ -1120,7 +1360,12 @@ export function App() {
       srcImages: UploadedImage[],
       taskMode: TranslationMode,
       createdAtOverride?: number,
-      cachedThumbs?: Map<string, string>
+      cachedThumbs?: Map<string, string>,
+      metaOverrides?: {
+        model?: string;
+        resolution?: ResolutionTier;
+        customPrompt?: string;
+      }
     ): Promise<HistoryTask | null> => {
       if (allResults.length === 0 || srcImages.length === 0) return null;
 
@@ -1145,16 +1390,18 @@ export function App() {
         id: taskId,
         createdAt: createdAtOverride || Date.now(),
         mode: taskMode,
-        model: effectiveImageModel,
-        resolution,
+        model: metaOverrides?.model || effectiveImageModel,
+        resolution: metaOverrides?.resolution || resolution,
         sourceThumb: primary.thumb,
         sourceName:
           persistedSources.length > 1
             ? `${primary.name} 等 ${persistedSources.length} 张`
             : primary.name,
         sourceImages: persistedSources,
-        keepWords,
-        customPrompt,
+        customPrompt:
+          metaOverrides?.customPrompt !== undefined ? metaOverrides.customPrompt : customPrompt,
+        matchSourceSize,
+        sizeFitMode,
         languages: Array.from(langMap.values()),
         results: allResults.map((s) => ({
           id: s.id,
@@ -1171,10 +1418,14 @@ export function App() {
           rawOutputHeight: s.rawOutputHeight,
           model: s.model,
           durationMs: s.durationMs,
+          customPrompt: s.customPrompt,
+          matchSourceSize: s.matchSourceSize,
+          sizeFitMode: s.sizeFitMode,
+          excluded: s.excluded,
         })),
       };
     },
-    [effectiveImageModel, resolution, keepWords, customPrompt]
+    [effectiveImageModel, resolution, customPrompt, matchSourceSize, sizeFitMode]
   );
 
   const persistTaskSnapshot = useCallback(
@@ -1185,7 +1436,12 @@ export function App() {
       taskMode: TranslationMode,
       createdAtOverride?: number,
       cachedThumbs?: Map<string, string>,
-      includeSourceBlobs = false
+      includeSourceBlobs = false,
+      metaOverrides?: {
+        model?: string;
+        resolution?: ResolutionTier;
+        customPrompt?: string;
+      }
     ) => {
       const meta = await buildHistoryMeta(
         taskId,
@@ -1193,7 +1449,8 @@ export function App() {
         srcImages,
         taskMode,
         createdAtOverride,
-        cachedThumbs
+        cachedThumbs,
+        metaOverrides
       );
       if (!meta) return;
       try {
@@ -1225,15 +1482,22 @@ export function App() {
       srcImages: UploadedImage[],
       taskMode: TranslationMode,
       createdAtOverride?: number,
-      cachedThumbs?: Map<string, string>
+      cachedThumbs?: Map<string, string>,
+      metaOverrides?: {
+        model?: string;
+        resolution?: ResolutionTier;
+        customPrompt?: string;
+      }
     ) => {
+      const syncedResults = allResults.map((r) => (r.id === doneItem.id ? doneItem : r));
       const meta = await buildHistoryMeta(
         taskId,
-        allResults,
+        syncedResults,
         srcImages,
         taskMode,
         createdAtOverride,
-        cachedThumbs
+        cachedThumbs,
+        metaOverrides
       );
       if (!meta) return;
       try {
@@ -1270,6 +1534,7 @@ export function App() {
       effectiveMode,
       progressVerb = '生成中',
       saveSourceBlobs = false,
+      useItemSnapshot = false,
     }: {
       itemsToRun: TranslationResultItem[];
       taskId: string;
@@ -1278,6 +1543,7 @@ export function App() {
       effectiveMode: TranslationMode;
       progressVerb?: string;
       saveSourceBlobs?: boolean;
+      useItemSnapshot?: boolean;
     }) => {
       setIsGenerating(true);
       let completedCount = 0;
@@ -1290,8 +1556,59 @@ export function App() {
         })
       );
 
-      // Persist initial queued project snapshot (and source blobs once) before workers start,
-      // so any crash/refresh mid-batch still preserves all pending/failed/completed items.
+      let lockedPlans: Map<string, LockedTranslationPlan> | null = null;
+      const lockedPlansByItemId = new Map<string, LockedTranslationPlan>();
+      try {
+        if (useItemSnapshot) {
+          // Group retry items by their own frozen customPrompt snapshot so right panel edits never leak in
+          const groups = new Map<string, TranslationResultItem[]>();
+          for (const it of itemsToRun) {
+            const promptSnap = it.customPrompt ?? '';
+            const arr = groups.get(promptSnap) || [];
+            arr.push(it);
+            groups.set(promptSnap, arr);
+          }
+          lockedPlans = new Map<string, LockedTranslationPlan>();
+          for (const [promptSnap, groupItems] of groups.entries()) {
+            const groupPlans = await prepareSmartLockedPlans(groupItems, false, promptSnap);
+            if (groupPlans) {
+              for (const it of groupItems) {
+                const plan = groupPlans.get(`${it.sourceImageId}::${it.language.code}`);
+                if (plan) {
+                  lockedPlansByItemId.set(it.id, plan);
+                  lockedPlans.set(`${it.sourceImageId}::${it.language.code}`, plan);
+                }
+              }
+            }
+          }
+        } else {
+          lockedPlans = await prepareSmartLockedPlans(itemsToRun, progressVerb === '生成中');
+          if (lockedPlans === null) {
+            // User cancelled in CopyReviewModal before rendering: remove newly queued items cleanly
+            const queuedIdSet = new Set(itemsToRun.map((it) => it.id));
+            commitResults((prev) => prev.filter((r) => !queuedIdSet.has(r.id)));
+            setIsGenerating(false);
+            setProgressText('');
+            return [];
+          }
+        }
+      } catch (err) {
+        const errMsg = err instanceof Error ? err.message : 'VLM 文案分析失败';
+        const failedBatch = itemsToRun.map((it) => ({
+          ...it,
+          status: 'error' as const,
+          error: errMsg,
+        }));
+        const failedMap = new Map(failedBatch.map((f) => [f.id, f]));
+        commitResults((prev) => prev.map((r) => failedMap.get(r.id) || r));
+        setIsGenerating(false);
+        setProgressText('');
+        showToast(errMsg, 'error');
+        return failedBatch;
+      }
+
+      // Persist initial queued project snapshot (and source blobs once) only after copy review is confirmed,
+      // so cancelling in CopyReviewModal never leaves an empty history entry behind.
       await persistTaskSnapshot(
         taskId,
         resultsRef.current,
@@ -1302,6 +1619,7 @@ export function App() {
         saveSourceBlobs
       );
 
+      setProgressText(`${progressVerb} 0/${itemsToRun.length}`);
       const concurrency = Math.max(1, Math.min(4, settings.concurrency || 2));
       let nextIndex = 0;
       const finishedItems: TranslationResultItem[] = new Array(itemsToRun.length);
@@ -1311,7 +1629,21 @@ export function App() {
         while (nextIndex < itemsToRun.length) {
           const currentIdx = nextIndex++;
           const item = itemsToRun[currentIdx];
-          const done = await translateSingleItem(item);
+          const plan =
+            (useItemSnapshot ? lockedPlansByItemId.get(item.id) : undefined) ||
+            lockedPlans?.get(`${item.sourceImageId}::${item.language.code}`);
+          const done = await translateSingleItem(
+            item,
+            undefined,
+            plan,
+            useItemSnapshot
+              ? {
+                  customPromptOverride: item.customPrompt ?? '',
+                  matchSourceSizeOverride: item.matchSourceSize ?? true,
+                  sizeFitModeOverride: item.sizeFitMode ?? 'contain-stretch',
+                }
+              : undefined
+          );
           finishedItems[currentIdx] = done;
           completedCount++;
           setProgressText(`${progressVerb} ${completedCount}/${itemsToRun.length}`);
@@ -1339,7 +1671,15 @@ export function App() {
       setProgressText('');
       return finishedItems;
     },
-    [settings.concurrency, translateSingleItem, persistTaskSnapshot, persistSingleResult]
+    [
+      settings.concurrency,
+      prepareSmartLockedPlans,
+      translateSingleItem,
+      persistTaskSnapshot,
+      persistSingleResult,
+      showToast,
+      commitResults,
+    ]
   );
 
   const handleGenerate = async () => {
@@ -1352,11 +1692,15 @@ export function App() {
       return;
     }
 
-    const hasApiKey = Boolean(
-      settings.apiKey.trim() || hasServerKeyForProvider(settings.provider, serverConfig)
-    );
+    const hasApiKey = Boolean(settings.apiKey.trim() || hasServerApiKey(serverConfig));
     if (!hasApiKey) {
       showToast('请先绑定 API Key 并拉取模型', 'error');
+      setShowSettings(true);
+      return;
+    }
+
+    if (!effectiveVisionModel) {
+      showToast('请先在「设置 → 视觉分析模型」中选择已开通的豆包视觉模型', 'error');
       setShowSettings(true);
       return;
     }
@@ -1425,15 +1769,16 @@ export function App() {
             variantIndex: existingMaxVariant + v,
             resolution,
             status: 'queued',
+            customPrompt,
+            matchSourceSize,
+            sizeFitMode,
             createdAt: Date.now(),
           });
         }
       }
     }
 
-    const nextAll = [...resultsRef.current, ...queue];
-    resultsRef.current = nextAll;
-    setResults(nextAll);
+    commitResults((prev) => [...prev, ...queue]);
     const finishedItems = await runBatchQueue({
       itemsToRun: queue,
       taskId,
@@ -1444,6 +1789,9 @@ export function App() {
       saveSourceBlobs: true,
     });
 
+    if (finishedItems.length === 0) {
+      return;
+    }
     const newlySucceeded = finishedItems.filter((i) => i && i.status === 'success' && i.outputUrl);
     if (newlySucceeded.length > 0) {
       showToast(`完成：新增 ${newlySucceeded.length}/${queue.length} 张已生成`, 'success');
@@ -1458,9 +1806,7 @@ export function App() {
     const failedItems = results.filter((r) => r.status === 'error');
     if (failedItems.length === 0) return;
 
-    const hasApiKey = Boolean(
-      settings.apiKey.trim() || hasServerKeyForProvider(settings.provider, serverConfig)
-    );
+    const hasApiKey = Boolean(settings.apiKey.trim() || hasServerApiKey(serverConfig));
     if (!hasApiKey) {
       setShowSettings(true);
       return;
@@ -1476,11 +1822,11 @@ export function App() {
       effectiveMode === 'many-to-one' ? sourceImages : sourceImages.slice(0, 1);
 
     const failedIds = new Set(failedItems.map((f) => f.id));
-    const nextQueued = resultsRef.current.map((r) =>
-      failedIds.has(r.id) ? { ...r, status: 'queued' as const, error: undefined } : r
+    commitResults((prev) =>
+      prev.map((r) =>
+        failedIds.has(r.id) ? { ...r, status: 'queued' as const, error: undefined } : r
+      )
     );
-    resultsRef.current = nextQueued;
-    setResults(nextQueued);
 
     const finishedItems = await runBatchQueue({
       itemsToRun: failedItems,
@@ -1489,6 +1835,7 @@ export function App() {
       targetSources,
       effectiveMode,
       progressVerb: '重试中',
+      useItemSnapshot: true,
     });
 
     const recovered = finishedItems.filter((i) => i && i.status === 'success' && i.outputUrl).length;
@@ -1501,38 +1848,154 @@ export function App() {
     }
   };
 
-  const handleRetryItem = async (item: TranslationResultItem, modelOverride?: string) => {
-    const hasApiKey = Boolean(
-      settings.apiKey.trim() || hasServerKeyForProvider(settings.provider, serverConfig)
-    );
+  const handleRetryItem = async (item: TranslationResultItem) => {
+    if (isGenerating) return;
+    const hasApiKey = Boolean(settings.apiKey.trim() || hasServerApiKey(serverConfig));
     if (!hasApiKey) {
       setShowSettings(true);
       return;
     }
-    const done = await translateSingleItem(item, modelOverride);
-    if (sourceImages.length > 0) {
-      const taskId = activeTaskId || `task_${Date.now()}`;
-      if (!activeTaskId) setActiveTaskId(taskId);
-      const updatedAll = resultsRef.current.map((r) => (r.id === item.id ? done : r));
-      resultsRef.current = updatedAll;
-      const existingHistoryItem = historyItems.find((h) => h.id === taskId);
+
+    const wasError = item.status === 'error';
+    const targetModel = wasError ? effectiveImageModel : item.model || effectiveImageModel;
+    // Strictly reuse this card's frozen generation parameters; never read transient right-panel edits
+    const itemCustomPrompt = item.customPrompt ?? '';
+    const itemMatchSourceSize = item.matchSourceSize ?? true;
+    const itemSizeFitMode = item.sizeFitMode ?? 'contain-stretch';
+
+    // Immediately switch this card into loading state for instant UI feedback
+    setIsGenerating(true);
+    setProgressText(wasError ? '重试中 0/1' : '重绘中 0/1');
+    commitResults((prev) =>
+      prev.map((r) =>
+        r.id === item.id ? { ...r, status: 'loading' as const, error: undefined } : r
+      )
+    );
+
+    try {
+      let plan: LockedTranslationPlan | undefined;
+      if (effectiveVisionModel) {
+        try {
+          const planMap = await prepareSmartLockedPlans([item], false, itemCustomPrompt);
+          plan = planMap?.get(`${item.sourceImageId}::${item.language.code}`);
+        } catch (err) {
+          const errMsg = err instanceof Error ? err.message : 'VLM 文案分析失败';
+          const failed: TranslationResultItem = {
+            ...item,
+            status: 'error',
+            error: errMsg,
+          };
+          commitResults((prev) => prev.map((r) => (r.id === item.id ? failed : r)));
+          showToast(errMsg, 'error');
+          return;
+        }
+      }
+
+      setProgressText(wasError ? '重试中 0/1' : '重绘中 0/1');
+      const done = await translateSingleItem(item, targetModel, plan, {
+        customPromptOverride: itemCustomPrompt,
+        matchSourceSizeOverride: itemMatchSourceSize,
+        sizeFitModeOverride: itemSizeFitMode,
+      });
+      if (sourceImages.length > 0) {
+        const taskId = activeTaskId || `task_${Date.now()}`;
+        if (!activeTaskId) setActiveTaskId(taskId);
+        const updatedAll = commitResults((prev) =>
+          prev.map((r) => (r.id === item.id ? done : r))
+        );
+        const existingHistoryItem = historyItems.find((h) => h.id === taskId);
+        const effectiveMode: TranslationMode =
+          mode === 'many-to-one' && sourceImages.length === 1 ? 'one-to-many' : mode;
+        if (effectiveMode !== mode) {
+          setMode(effectiveMode);
+        }
+        await persistSingleResult(
+          taskId,
+          done,
+          updatedAll,
+          sourceImages,
+          effectiveMode,
+          existingHistoryItem?.createdAt
+        );
+        if (done.status === 'success') {
+          showToast(`「${item.language.name}」已重新生成`, 'success');
+        }
+      }
+    } finally {
+      setIsGenerating(false);
+      setProgressText('');
+    }
+  };
+
+  const handleToggleExcludeItem = async (item: TranslationResultItem) => {
+    if (isGenerating || item.status !== 'success') return;
+    const nextExcluded = !item.excluded;
+    const updatedAll = commitResults((prev) =>
+      prev.map((r) => (r.id === item.id ? { ...r, excluded: nextExcluded } : r))
+    );
+    if (activeTaskId && sourceImages.length > 0) {
+      const existingHistoryItem = historyItems.find((h) => h.id === activeTaskId);
       const effectiveMode: TranslationMode =
         mode === 'many-to-one' && sourceImages.length === 1 ? 'one-to-many' : mode;
-      if (effectiveMode !== mode) {
-        setMode(effectiveMode);
-      }
-      await persistSingleResult(
-        taskId,
-        done,
+      await persistTaskSnapshot(
+        activeTaskId,
         updatedAll,
         sourceImages,
         effectiveMode,
         existingHistoryItem?.createdAt
       );
-      if (done.status === 'success' && modelOverride && modelOverride !== effectiveImageModel) {
-        showToast(`已使用 ${modelOverride} 重绘完成`, 'success');
-      }
     }
+  };
+
+  /**
+   * Open a brand-new standalone single-image project pre-loaded with this card's
+   * source image, target language, and frozen settings, then wait for the user
+   * to adjust model or right-panel options and click "开始翻译".
+   */
+  const handleRegenerateInNewProject = (item: TranslationResultItem) => {
+    if (isGenerating) return;
+    const hasApiKey = Boolean(settings.apiKey.trim() || hasServerApiKey(serverConfig));
+    if (!hasApiKey) {
+      setShowSettings(true);
+      return;
+    }
+
+    const matchedSource = sourceImages.find((s) => s.id === item.sourceImageId);
+    const singleSource: UploadedImage = matchedSource || {
+      id: item.sourceImageId,
+      name: item.sourceImageName,
+      dataUri: item.sourceDataUri,
+      width: item.sourceWidth || activeSourceImage?.width || 0,
+      height: item.sourceHeight || activeSourceImage?.height || 0,
+      sizeBytes: Math.round((item.sourceDataUri.length * 3) / 4),
+    };
+
+    const resolvedTier: ResolutionTier = supportedResolutions.includes(item.resolution)
+      ? item.resolution
+      : supportedResolutions.includes('1K')
+        ? '1K'
+        : supportedResolutions[0] || item.resolution;
+
+    // Create a fresh single-image workspace and wait for the user to click "开始翻译"
+    setMode('one-to-many');
+    setSourceImages([singleSource]);
+    setActivePreviewId(singleSource.id);
+    setActiveTaskId(null);
+    commitResults([]);
+    setSelectedLangCodes([item.language.code]);
+    setResolution(resolvedTier);
+    setCountPerPair(1);
+    setCustomPrompt(item.customPrompt ?? '');
+    if (typeof item.matchSourceSize === 'boolean') {
+      setMatchSourceSize(item.matchSourceSize);
+    }
+    if (item.sizeFitMode === 'contain-stretch' || item.sizeFitMode === 'cover') {
+      setSizeFitMode(item.sizeFitMode);
+    }
+    setInspectedSourceImage(null);
+    setCopyReviewDialog(null);
+
+    showToast('已新建单图项目，可调整模型或配置后点击「开始翻译」', 'info');
   };
 
   const resetWorkspace = useCallback(() => {
@@ -1540,12 +2003,12 @@ export function App() {
     setSourceImages([]);
     setActivePreviewId(null);
     setActiveTaskId(null);
-    setResults([]);
+    commitResults([]);
     setSelectedLangCodes([]);
-    setKeepWords([]);
     setCustomPrompt('');
     setInspectedSourceImage(null);
-  }, []);
+    setCopyReviewDialog(null);
+  }, [commitResults]);
 
   const handleNewTask = () => {
     if (isGenerating) return;
@@ -1610,11 +2073,22 @@ export function App() {
     setSourceImages(restoredSources);
     setActivePreviewId(restoredSources[0]?.id || null);
 
-    setKeepWords(normalizeKeepWords(task.keepWords));
     setCustomPrompt(typeof task.customPrompt === 'string' ? task.customPrompt : '');
+    if (typeof task.matchSourceSize === 'boolean') {
+      setMatchSourceSize(task.matchSourceSize);
+    }
+    if (task.sizeFitMode === 'contain-stretch' || task.sizeFitMode === 'cover') {
+      setSizeFitMode(task.sizeFitMode);
+    }
     if (task.resolution && supportedResolutions.includes(task.resolution)) {
       setResolution(task.resolution);
     }
+
+    const taskDefaultCustomPrompt = typeof task.customPrompt === 'string' ? task.customPrompt : '';
+    const taskDefaultMatchSize =
+      typeof task.matchSourceSize === 'boolean' ? task.matchSourceSize : true;
+    const taskDefaultFitMode: SizeFitMode =
+      task.sizeFitMode === 'cover' ? 'cover' : 'contain-stretch';
 
     const sourceMap = new Map(restoredSources.map((s) => [s.id, s]));
     const fallbackSrc = restoredSources[0];
@@ -1643,11 +2117,14 @@ export function App() {
         sourceHeight: matched?.height,
         status,
         error,
+        customPrompt: r.customPrompt !== undefined ? r.customPrompt : taskDefaultCustomPrompt,
+        matchSourceSize:
+          r.matchSourceSize !== undefined ? r.matchSourceSize : taskDefaultMatchSize,
+        sizeFitMode: r.sizeFitMode || taskDefaultFitMode,
         createdAt: task.createdAt,
       };
     });
-    resultsRef.current = restoredResults;
-    setResults(restoredResults);
+    commitResults(restoredResults);
     setSelectedLangCodes([]);
   };
 
@@ -1655,6 +2132,7 @@ export function App() {
     if (isGenerating && activeTaskId === id) return;
     const items = await deleteHistoryTask(id);
     setHistoryItems(items);
+    refreshStorageEstimate();
     if (activeTaskId === id) {
       resetWorkspace();
     }
@@ -1664,6 +2142,7 @@ export function App() {
     if (isGenerating) return;
     const items = await clearAllHistoryTasks();
     setHistoryItems(items);
+    refreshStorageEstimate();
     if (activeTaskId !== null) {
       resetWorkspace();
     }
@@ -1699,6 +2178,7 @@ export function App() {
             activeTaskId={activeTaskId}
             mode={mode}
             sourceImages={sourceImages}
+            storageEstimate={storageEstimate}
             isGenerating={isGenerating}
             progressText={progressText}
             onSelectTask={handleRestoreHistoryTask}
@@ -1712,15 +2192,14 @@ export function App() {
           sourceImages={sourceImages}
           activeSourceImage={activeSourceImage}
           results={results}
-          providerId={settings.provider}
-          activeImageModel={effectiveImageModel}
-          availableModels={switchableModels}
           isGenerating={isGenerating}
           onSelectPreviewImage={setActivePreviewId}
           onSelectFiles={handleSelectFiles}
           onLoadSampleImage={handleLoadSampleImage}
           loadingSampleId={loadingSampleId}
           onRetryItem={handleRetryItem}
+          onRegenerateInNewProject={handleRegenerateInNewProject}
+          onToggleExcludeItem={handleToggleExcludeItem}
           onRetryFailed={handleRetryFailed}
           onRemoveSourceImage={handleRemoveSourceImage}
           onTriggerUpload={() => fileInputRef.current?.click()}
@@ -1734,9 +2213,8 @@ export function App() {
           sourceImages={sourceImages}
           activeSourceImage={activeSourceImage}
           hasResults={results.length > 0}
-          providerId={settings.provider}
           activeImageModel={effectiveImageModel}
-          concurrency={settings.concurrency || 2}
+          storageEstimate={storageEstimate}
           onSelectPreviewImage={setActivePreviewId}
           onInspectSourceImage={setInspectedSourceImage}
           onSelectFiles={handleSelectFiles}
@@ -1774,14 +2252,14 @@ export function App() {
           resolution={resolution}
           supportedResolutions={supportedResolutions}
           onResolutionChange={setResolution}
+          reviewCopyBeforeRender={reviewCopyBeforeRender}
+          onReviewCopyBeforeRenderChange={setReviewCopyBeforeRender}
           matchSourceSize={matchSourceSize}
           onMatchSourceSizeChange={setMatchSourceSize}
           sizeFitMode={sizeFitMode}
           onSizeFitModeChange={setSizeFitMode}
           countPerPair={countPerPair}
           onCountPerPairChange={setCountPerPair}
-          keepWords={keepWords}
-          onKeepWordsChange={setKeepWords}
           customPrompt={customPrompt}
           onCustomPromptChange={setCustomPrompt}
           fineTuningPresets={fineTuningPresets}
@@ -1791,7 +2269,7 @@ export function App() {
               open: true,
               mode: 'create',
               editingPreset: null,
-              prefill: prefillCurrent ? { keepWords, customPrompt } : undefined,
+              prefill: prefillCurrent ? { customPrompt } : undefined,
             })
           }
           onOpenEditFineTuningPreset={(preset) =>
@@ -1842,7 +2320,6 @@ export function App() {
         initialMode={fineTuningPresetModal.mode}
         editingPreset={fineTuningPresetModal.editingPreset}
         prefill={fineTuningPresetModal.prefill}
-        currentKeepWords={keepWords}
         currentCustomPrompt={customPrompt}
         presets={fineTuningPresets}
         onSavePreset={handleSaveFineTuningPreset}
@@ -1855,7 +2332,7 @@ export function App() {
         open={showSettings}
         settings={settings}
         serverConfig={serverConfig}
-        remoteModelsByProvider={remoteModelsByProvider}
+        remoteModels={remoteModels}
         onRemoteModelsLoaded={handleRemoteModelsLoaded}
         onSave={handleSaveSettings}
         onClose={() => setShowSettings(false)}
@@ -1877,21 +2354,30 @@ export function App() {
         onClose={() => setInspectedSourceImage(null)}
       />
 
+      <CopyReviewModal
+        session={copyReviewDialog?.session || null}
+        onConfirm={(plans, draft) => copyReviewDialog?.resolve({ plans, draft })}
+        onCancel={(draft) => copyReviewDialog?.resolve({ plans: null, draft })}
+        onRetranslateLang={copyReviewDialog?.onRetranslateLang}
+      />
+
       {/* Minimal Toast */}
       {toast && (
-        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 w-max max-w-[calc(100vw-2rem)]">
+        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 w-max max-w-[min(520px,calc(100vw-2rem))]">
           <div
-            className={`px-4 py-2 rounded-lg shadow-lg text-[12.5px] font-medium flex items-center gap-2.5 ${
+            className={`px-4 py-2 rounded-lg shadow-lg text-[12.5px] font-medium flex items-start gap-2.5 ${
               toast.type === 'error'
                 ? 'bg-rose-600 text-white'
                 : 'bg-[#18181B] text-white'
             }`}
           >
-            <span>{toast.text}</span>
+            <span title={toast.text} className="min-w-0 break-words line-clamp-3 leading-snug">
+              {toast.text}
+            </span>
             <button
               type="button"
               onClick={() => setToast(null)}
-              className="opacity-70 hover:opacity-100 cursor-pointer"
+              className="opacity-70 hover:opacity-100 mt-0.5 shrink-0 cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
             </button>

@@ -4,7 +4,6 @@ const DB_NAME = 'image-translate-local-db';
 const DB_VERSION = 2;
 const TASK_STORE = 'history_tasks';
 const BLOB_STORE = 'history_blobs';
-const MAX_LOCAL_TASKS = 30;
 
 interface HistoryBlobRecord {
   id: string;
@@ -48,6 +47,10 @@ export function stripTaskBlobs(task: HistoryTask): HistoryTask {
       rawOutputHeight: r.rawOutputHeight,
       model: r.model,
       durationMs: r.durationMs,
+      customPrompt: r.customPrompt,
+      matchSourceSize: r.matchSourceSize,
+      sizeFitMode: r.sizeFitMode,
+      excluded: r.excluded,
     })),
   };
 }
@@ -226,7 +229,6 @@ export async function getHistoryTaskById(id: string): Promise<HistoryTask | null
 export interface SaveHistoryResult {
   items: HistoryTask[];
   prunedForQuotaCount: number;
-  prunedForLimitCount: number;
 }
 
 async function writeWithQuotaPrune(
@@ -260,20 +262,9 @@ async function writeWithQuotaPrune(
   }
 
   const all = await readAllSummariesFromDb(db);
-  if (all.length > MAX_LOCAL_TASKS) {
-    const toRemove = all.slice(MAX_LOCAL_TASKS).map((t) => t.id);
-    await deleteTasksAndBlobs(db, toRemove);
-    return {
-      items: all.slice(0, MAX_LOCAL_TASKS),
-      prunedForQuotaCount,
-      prunedForLimitCount: toRemove.length,
-    };
-  }
-
   return {
     items: all,
     prunedForQuotaCount,
-    prunedForLimitCount: 0,
   };
 }
 
@@ -353,5 +344,73 @@ export async function clearAllHistoryTasks(): Promise<HistoryTask[]> {
     return [];
   } finally {
     db.close();
+  }
+}
+
+export interface BrowserStorageEstimate {
+  supported: boolean;
+  usageBytes: number;
+  quotaBytes: number;
+  availableBytes: number;
+  usageRatio: number;
+}
+
+export function formatStorageBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let val = bytes;
+  let idx = 0;
+  while (val >= 1024 && idx < units.length - 1) {
+    val /= 1024;
+    idx++;
+  }
+  const decimals = idx === 0 ? 0 : val >= 100 ? 0 : val >= 10 ? 1 : 2;
+  return `${val.toFixed(decimals)} ${units[idx]}`;
+}
+
+/**
+ * Query real browser storage usage and quota via the standard StorageManager API.
+ * Available in secure contexts (localhost / HTTPS) on Chrome, Edge, Firefox, Safari 17+.
+ */
+export async function getBrowserStorageEstimate(): Promise<BrowserStorageEstimate> {
+  try {
+    if (typeof navigator === 'undefined' || !navigator.storage?.estimate) {
+      return {
+        supported: false,
+        usageBytes: 0,
+        quotaBytes: 0,
+        availableBytes: 0,
+        usageRatio: 0,
+      };
+    }
+    const est = await navigator.storage.estimate();
+    const usageBytes = Math.max(0, Number(est.usage) || 0);
+    const quotaBytes = Math.max(0, Number(est.quota) || 0);
+    if (quotaBytes <= 0) {
+      return {
+        supported: false,
+        usageBytes,
+        quotaBytes: 0,
+        availableBytes: 0,
+        usageRatio: 0,
+      };
+    }
+    const availableBytes = Math.max(0, quotaBytes - usageBytes);
+    const usageRatio = Math.min(1, usageBytes / quotaBytes);
+    return {
+      supported: true,
+      usageBytes,
+      quotaBytes,
+      availableBytes,
+      usageRatio,
+    };
+  } catch {
+    return {
+      supported: false,
+      usageBytes: 0,
+      quotaBytes: 0,
+      availableBytes: 0,
+      usageRatio: 0,
+    };
   }
 }

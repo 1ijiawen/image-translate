@@ -8,7 +8,7 @@ import {
   PanelLeft,
 } from 'lucide-react';
 import type { ModelSettings, RemoteModelsResponse, ServerConfig } from '../types';
-import { getProviderMeta, hasServerKeyForProvider } from '../utils/providers';
+import { hasServerApiKey } from '../utils/providers';
 
 interface TopNavProps {
   settings: ModelSettings;
@@ -55,9 +55,8 @@ export const TopNav: React.FC<TopNavProps> = ({
     ? settings.customImageModel.trim() || settings.imageModel
     : settings.imageModel;
   const hasKey = Boolean(
-    settings.apiKey.trim() || hasServerKeyForProvider(settings.provider, serverConfig)
+    settings.apiKey.trim() || hasServerApiKey(serverConfig)
   );
-  const providerMeta = getProviderMeta(settings.provider, serverConfig);
   const liveImageModels = remoteModels?.ok ? remoteModels.imageModels : [];
   const activeLiveModel = liveImageModels.find((m) => m.id === effectiveModel);
   const activeAvailability = activeLiveModel?.availability;
@@ -151,11 +150,6 @@ export const TopNav: React.FC<TopNavProps> = ({
                     ? '暂无已开通模型'
                     : '未选择模型')}
             </span>
-            {hasKey && effectiveModel && settings.provider !== 'doubao' && (
-              <span className="hidden md:inline-block text-[10px] px-1.5 py-0.5 rounded bg-[#EFEFEC] text-[#52524E] font-medium shrink-0">
-                {providerMeta.shortName || providerMeta.name}
-              </span>
-            )}
             {isActiveBlocked && (
               <span className="text-[10px] px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200/80 font-semibold shrink-0">
                 {activeAvailability === 'not_open' ? '未开通' : '不可用'}
@@ -258,7 +252,7 @@ export const TopNav: React.FC<TopNavProps> = ({
                       <div className="shrink-0">
                         {m.availability === 'available' && (
                           <span className="inline-block text-[10.5px] px-2 py-0.5 rounded-md bg-teal-50 text-[#0F766E] font-medium">
-                            {providerMeta.supportsProbe ? '已开通' : '可用'}
+                            已开通
                           </span>
                         )}
                         {m.availability === 'not_open' && (

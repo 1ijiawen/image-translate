@@ -9,6 +9,9 @@ import {
   MAX_PROBE_CONCURRENCY,
   sortModelsByReleaseTime,
   buildTranslationPrompt,
+  buildExtractTextsPrompt,
+  buildTranslateTextsPrompt,
+  buildLockedTranslationPrompt,
   getCachedModelList,
   setCachedModelList,
   getCachedProbeResult,
@@ -35,8 +38,8 @@ export async function translateImageWithDoubao({
   sourceHeight = 0,
   matchSourceSize = true,
   watermark = false,
-  keepWords = '',
   customPrompt = '',
+  lockedPlan = null,
 }) {
   if (!apiKey) {
     throw new Error(
@@ -51,11 +54,18 @@ export async function translateImageWithDoubao({
     throw new Error('未选择图像翻译模型，请先在右上角「设置」中绑定 API Key 并拉取模型。');
   }
 
-  const prompt = buildTranslationPrompt({
-    targetLanguage,
-    keepWords,
-    customPrompt,
-  });
+  const prompt =
+    lockedPlan && Array.isArray(lockedPlan.translations) && lockedPlan.translations.length > 0
+      ? buildLockedTranslationPrompt({
+          targetLanguage,
+          translations: lockedPlan.translations,
+          keepOriginalTerms: lockedPlan.keepOriginalTerms,
+          customPrompt,
+        })
+      : buildTranslationPrompt({
+          targetLanguage,
+          customPrompt,
+        });
 
   const endpoint = `${resolvedBaseUrl}/images/generations`;
 
@@ -256,6 +266,75 @@ function classifyArkModel(raw) {
   };
 }
 
+function classifyArkVisionModel(raw) {
+  const id = String(raw?.id || '').trim();
+  if (!id) return null;
+  const idLower = id.toLowerCase();
+  const domain = String(raw?.domain || raw?.task_type || '').trim();
+  const domainLower = domain.toLowerCase();
+
+  const cap = raw?.capability || raw?.capabilities || {};
+  const inputMods = [
+    ...(Array.isArray(raw?.input_modalities) ? raw.input_modalities : []),
+    ...(Array.isArray(cap?.input_modalities) ? cap.input_modalities : []),
+  ].map((s) => String(s).toLowerCase());
+  const outputMods = [
+    ...(Array.isArray(raw?.output_modalities) ? raw.output_modalities : []),
+    ...(Array.isArray(cap?.output_modalities) ? cap.output_modalities : []),
+  ].map((s) => String(s).toLowerCase());
+
+  const isExcluded =
+    domainLower.includes('video') ||
+    domainLower.includes('image') ||
+    domainLower.includes('embed') ||
+    domainLower.includes('rerank') ||
+    domainLower.includes('audio') ||
+    domainLower.includes('speech') ||
+    outputMods.includes('image') ||
+    outputMods.includes('video') ||
+    idLower.includes('seedream') ||
+    idLower.includes('seedance') ||
+    idLower.includes('embedding') ||
+    idLower.includes('rerank') ||
+    idLower.includes('audio') ||
+    idLower.includes('speech') ||
+    idLower.includes('tts') ||
+    idLower.includes('asr') ||
+    idLower.includes('realtime') ||
+    idLower.includes('seed-code') ||
+    idLower.includes('translation');
+
+  if (isExcluded) return null;
+
+  const isVision =
+    inputMods.includes('image') ||
+    domainLower.includes('vision') ||
+    domainLower.includes('vlm') ||
+    domainLower.includes('multimodal') ||
+    idLower.includes('vision') ||
+    idLower.includes('doubao-seed-2-0') ||
+    idLower.includes('doubao-seed-2.0') ||
+    idLower.includes('doubao-seed-1-8') ||
+    idLower.includes('doubao-seed-1.8') ||
+    idLower.includes('doubao-seed-1-6') ||
+    idLower.includes('doubao-seed-1.6') ||
+    idLower.includes('qwen2.5-vl') ||
+    idLower.includes('qwen2-5-vl') ||
+    idLower.includes('vl-');
+
+  if (!isVision) return null;
+
+  return {
+    id,
+    name: raw?.name || raw?.display_name || id,
+    domain: domain || 'VisionLanguage',
+    ownedBy: raw?.owned_by || 'volcengine',
+    created: typeof raw?.created === 'number' ? raw.created : 0,
+    category: 'vision',
+    availability: 'unknown',
+  };
+}
+
 /**
  * Official Volcengine Ark Seedream model IDs that may be omitted by data-plane GET /api/v3/models
  * even though they appear in Ark Console and are callable on /api/v3/images/generations.
@@ -300,41 +379,45 @@ export async function listDoubaoModels({ apiKey, baseUrl, probe = false, forceRe
   if (!apiKey) {
     return {
       ok: false,
-      provider: 'doubao',
       probed: false,
       latencyMs: 0,
       message: '请先输入火山方舟 API Key',
       imageModels: [],
+      visionModels: [],
       allModels: [],
     };
   }
 
   const normalizedUrl = normalizeBaseUrl(baseUrl);
   if (!forceRefresh && !probe) {
-    const cached = getCachedModelList('doubao', apiKey, normalizedUrl);
-    if (cached) {
-      const imageModels = sortArkImageModels(
-        cached.imageModels.map((m) => {
-          const p = getCachedProbeResult('doubao', apiKey, normalizedUrl, m.id);
-          if (!p) return m;
-          return {
-            ...m,
-            availability: p.availability,
-            availabilityMessage: p.message || m.availabilityMessage,
-            available: p.availability === 'available',
-            probe_ttl: p.probe_ttl || m.probe_ttl,
-          };
-        })
-      );
-      const allProbed = imageModels.every(
-        (m) => m.availability && m.availability !== 'unknown'
-      );
+    const cached = getCachedModelList(apiKey, normalizedUrl);
+    if (cached && Array.isArray(cached.visionModels)) {
+      const hydrate = (list) =>
+        sortArkImageModels(
+          list.map((m) => {
+            const p = getCachedProbeResult(apiKey, normalizedUrl, m.id);
+            if (!p) return m;
+            return {
+              ...m,
+              availability: p.availability,
+              availabilityMessage: p.message || m.availabilityMessage,
+              available: p.availability === 'available',
+              probe_ttl: p.probe_ttl || m.probe_ttl,
+            };
+          })
+        );
+      const imageModels = hydrate(cached.imageModels);
+      const visionModels = hydrate(cached.visionModels);
+      const allProbed =
+        imageModels.every((m) => m.availability && m.availability !== 'unknown') &&
+        visionModels.every((m) => m.availability && m.availability !== 'unknown');
       return {
         ...cached,
         probed: cached.probed || allProbed,
         latencyMs: Date.now() - startedAt,
         imageModels,
-        allModels: imageModels,
+        visionModels,
+        allModels: [...imageModels, ...visionModels],
       };
     }
   }
@@ -371,7 +454,6 @@ export async function listDoubaoModels({ apiKey, baseUrl, probe = false, forceRe
         }
         return {
           ok: false,
-          provider: 'doubao',
           probed: false,
           latencyMs: Date.now() - startedAt,
           message:
@@ -379,6 +461,7 @@ export async function listDoubaoModels({ apiKey, baseUrl, probe = false, forceRe
               ? `鉴权失败 (${response.status})：${errDetail || 'API Key 无效或无权限'}`
               : `拉取模型列表失败 (${response.status})：${errDetail}`,
           imageModels: [],
+          visionModels: [],
           allModels: [],
         };
       }
@@ -402,61 +485,70 @@ export async function listDoubaoModels({ apiKey, baseUrl, probe = false, forceRe
 
     const discoveredImages = rawList.map(classifyArkModel).filter((m) => m && m.id);
     let imageModels = sortArkImageModels(mergeArkSupplements(discoveredImages));
+    let visionModels = sortArkImageModels(
+      rawList.map(classifyArkVisionModel).filter((m) => m && m.id)
+    ).slice(0, 24);
 
     if (probe) {
       const probeRes = await probeDoubaoModels({
         apiKey,
         baseUrl,
         imageModelIds: imageModels.map((m) => m.id),
+        visionModelIds: visionModels.map((m) => m.id),
       });
-      for (const m of imageModels) {
-        const info = probeRes.results[m.id];
-        if (info) {
-          m.availability = info.availability;
-          m.availabilityMessage = info.message;
-          m.available = info.availability === 'available';
-          if (info.probe_ttl) m.probe_ttl = info.probe_ttl;
+      const applyProbe = (list) => {
+        for (const m of list) {
+          const info = probeRes.results[m.id];
+          if (info) {
+            m.availability = info.availability;
+            m.availabilityMessage = info.message;
+            m.available = info.availability === 'available';
+            if (info.probe_ttl) m.probe_ttl = info.probe_ttl;
+          }
         }
-      }
-      imageModels = sortArkImageModels(imageModels);
+        return sortArkImageModels(list);
+      };
+      imageModels = applyProbe(imageModels);
+      visionModels = applyProbe(visionModels);
     }
 
     const latencyMs = Date.now() - startedAt;
     const resultPayload = {
       ok: true,
-      provider: 'doubao',
       probed: Boolean(probe),
       latencyMs,
       message:
         imageModels.length > 0
-          ? `已连接火山方舟，发现 ${imageModels.length} 个图像模型`
+          ? `已连接火山方舟，发现 ${imageModels.length} 个图像模型、${visionModels.length} 个视觉分析模型`
           : '认证通过，但未检测到可用的图像模型（请前往方舟控制台确认权限）',
       imageModels,
-      allModels: imageModels,
+      visionModels,
+      allModels: [...imageModels, ...visionModels],
     };
 
-    setCachedModelList('doubao', apiKey, normalizedUrl, resultPayload);
+    setCachedModelList(apiKey, normalizedUrl, resultPayload);
     return resultPayload;
   } catch (err) {
     return {
       ok: false,
-      provider: 'doubao',
       probed: false,
       latencyMs: Date.now() - startedAt,
       message: `网络请求失败：${err.message}`,
       imageModels: [],
+      visionModels: [],
       allModels: [],
     };
   }
 }
 
 /**
- * Zero-cost batch activation probing for Volcengine Ark image models (5 concurrency, 24h TTL cache).
+ * Zero-cost batch activation probing for Volcengine Ark image & vision models (5 concurrency, 24h TTL cache).
  */
 export async function probeDoubaoModels({
   apiKey,
   baseUrl,
   imageModelIds = [],
+  visionModelIds = [],
   forceRefresh = false,
 }) {
   const startedAt = Date.now();
@@ -465,11 +557,14 @@ export async function probeDoubaoModels({
   }
 
   const normalizedUrl = normalizeBaseUrl(baseUrl);
-  const ids = imageModelIds.slice(0, 40);
+  const targets = [
+    ...imageModelIds.slice(0, 40).map((id) => ({ id, kind: 'image' })),
+    ...visionModelIds.slice(0, 24).map((id) => ({ id, kind: 'vision' })),
+  ];
 
-  const entries = await runWithBoundedConcurrency(ids, MAX_PROBE_CONCURRENCY, async (id) => {
+  const entries = await runWithBoundedConcurrency(targets, MAX_PROBE_CONCURRENCY, async ({ id, kind }) => {
     if (!forceRefresh) {
-      const cached = getCachedProbeResult('doubao', apiKey, normalizedUrl, id);
+      const cached = getCachedProbeResult(apiKey, normalizedUrl, id);
       if (cached) {
         return [
           id,
@@ -482,11 +577,14 @@ export async function probeDoubaoModels({
       }
     }
 
-    const r = await testDoubaoImageModel({ apiKey, baseUrl: normalizedUrl, imageModel: id });
+    const r =
+      kind === 'vision'
+        ? await testDoubaoVisionModel({ apiKey, baseUrl: normalizedUrl, visionModel: id })
+        : await testDoubaoImageModel({ apiKey, baseUrl: normalizedUrl, imageModel: id });
     const availability = r.availability || 'unknown';
     let probe_ttl = '';
     if (availability !== 'unknown') {
-      probe_ttl = setCachedProbeResult('doubao', apiKey, normalizedUrl, id, {
+      probe_ttl = setCachedProbeResult(apiKey, normalizedUrl, id, {
         availability,
         message: r.message || '',
       });
@@ -648,4 +746,365 @@ export async function testDoubaoImageModel({ apiKey, baseUrl, imageModel }) {
 
 export async function testDoubaoConnection({ apiKey, baseUrl }) {
   return listDoubaoModels({ apiKey, baseUrl, probe: false });
+}
+
+/**
+ * Zero-cost activation probe for a Volcengine Ark vision/chat model.
+ * Sends an intentionally empty messages array so Ark checks activation (ModelNotOpen)
+ * before parameter validation, without consuming any tokens.
+ */
+export async function testDoubaoVisionModel({ apiKey, baseUrl, visionModel }) {
+  const startedAt = Date.now();
+  if (!apiKey) {
+    return {
+      ok: false,
+      availability: 'unknown',
+      latencyMs: 0,
+      message: '请先输入火山方舟 API Key',
+    };
+  }
+  const targetModel = String(visionModel || '').trim();
+  if (!targetModel) {
+    return {
+      ok: false,
+      availability: 'unknown',
+      latencyMs: 0,
+      message: '请选择视觉分析模型 ID',
+    };
+  }
+
+  const endpoint = `${normalizeBaseUrl(baseUrl)}/chat/completions`;
+  try {
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        model: targetModel,
+        messages: [],
+        max_tokens: 1,
+      }),
+      signal: AbortSignal.timeout(10000),
+    });
+
+    const latencyMs = Date.now() - startedAt;
+    if (response.ok) {
+      return {
+        ok: true,
+        availability: 'available',
+        latencyMs,
+        message: `模型已开通且可用（${targetModel}）`,
+      };
+    }
+
+    const errText = await response.text().catch(() => '');
+    let errCode = String(response.status);
+    let errMsg = errText.slice(0, 220);
+    try {
+      const parsed = JSON.parse(errText);
+      errCode = String(parsed?.error?.code || errCode);
+      errMsg = parsed?.error?.message || errMsg;
+    } catch {
+      // ignore
+    }
+
+    const codeLower = errCode.toLowerCase();
+    const msgLower = errMsg.toLowerCase();
+
+    if (
+      codeLower.includes('modelnotopen') ||
+      msgLower.includes('has not activated') ||
+      msgLower.includes('not activated the model')
+    ) {
+      return {
+        ok: false,
+        availability: 'not_open',
+        latencyMs,
+        message: `当前账号尚未开通该模型（${targetModel}），请前往方舟开通管理开启`,
+      };
+    }
+
+    if (
+      response.status === 401 ||
+      response.status === 403 ||
+      codeLower.includes('accessdenied') ||
+      codeLower.includes('accountoverdue') ||
+      codeLower.includes('invalidendpointormodel.notfound') ||
+      codeLower.includes('modelnotfound') ||
+      codeLower.includes('notfound')
+    ) {
+      return {
+        ok: false,
+        availability: 'unavailable',
+        latencyMs,
+        message: `该模型不可用或无权限 [${errCode}]：${errMsg}`,
+      };
+    }
+
+    if (
+      response.status === 400 ||
+      codeLower.includes('invalidparameter') ||
+      codeLower.includes('missingparameter')
+    ) {
+      return {
+        ok: true,
+        availability: 'available',
+        latencyMs,
+        message: `模型已开通且可用（${targetModel}）`,
+      };
+    }
+
+    if (response.status === 429) {
+      return {
+        ok: true,
+        availability: 'available',
+        latencyMs,
+        message: `模型已开通（当前触发限流，请稍后重试）`,
+      };
+    }
+
+    return {
+      ok: false,
+      availability: 'unknown',
+      latencyMs,
+      message: `状态待确认 [${errCode}]：${errMsg}`,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      availability: 'unknown',
+      latencyMs: Date.now() - startedAt,
+      message: `检测超时或网络异常：${err.message}`,
+    };
+  }
+}
+
+function parseJsonFromChatText(rawText) {
+  const cleaned = String(rawText || '').trim();
+  if (!cleaned) {
+    throw new Error('视觉模型返回空响应');
+  }
+  const fenced = cleaned.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = fenced ? fenced[1].trim() : cleaned;
+  try {
+    return JSON.parse(candidate);
+  } catch {
+    const start = candidate.indexOf('{');
+    const end = candidate.lastIndexOf('}');
+    if (start >= 0 && end > start) {
+      return JSON.parse(candidate.slice(start, end + 1));
+    }
+    throw new Error(`模型未返回有效 JSON：${cleaned.slice(0, 240)}`);
+  }
+}
+
+async function callDoubaoChatJson({
+  apiKey,
+  baseUrl,
+  visionModel,
+  messages,
+  maxTokens = 2400,
+  timeoutMs = 60000,
+}) {
+  if (!apiKey) {
+    throw new Error('未配置火山方舟 API Key，请先在右上角「设置」中填入 ARK API Key。');
+  }
+  const resolvedModel = String(visionModel || '').trim();
+  if (!resolvedModel) {
+    throw new Error('未选择豆包视觉分析模型，请先在右上角「设置」中连接并选择视觉模型。');
+  }
+
+  const endpoint = `${normalizeBaseUrl(baseUrl)}/chat/completions`;
+  let payload = {
+    model: resolvedModel,
+    messages,
+    temperature: 0.1,
+    max_tokens: maxTokens,
+    thinking: { type: 'disabled' },
+    response_format: { type: 'json_object' },
+  };
+
+  async function postChat(bodyObj) {
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify(bodyObj),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    const text = await res.text();
+    let parsed;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      throw new Error(`火山方舟返回非 JSON 响应 (${res.status}): ${text.slice(0, 300)}`);
+    }
+    return { ok: res.ok, status: res.status, json: parsed, rawText: text };
+  }
+
+  let result = await postChat(payload);
+
+  // Strip optional fields if a specific Doubao VLM doesn't accept thinking / response_format
+  for (let retry = 0; retry < 2 && !result.ok && result.status === 400; retry++) {
+    const errMsg = String(result.json?.error?.message || result.json?.message || '');
+    const errCode = String(result.json?.error?.code || '');
+    if (/ModelNotOpen/i.test(errCode)) break;
+    let stripped = false;
+    if (/thinking/i.test(errMsg) && 'thinking' in payload) {
+      const next = { ...payload };
+      delete next.thinking;
+      payload = next;
+      stripped = true;
+    } else if (/response_format|json_object/i.test(errMsg) && 'response_format' in payload) {
+      const next = { ...payload };
+      delete next.response_format;
+      payload = next;
+      stripped = true;
+    }
+    if (!stripped) break;
+    result = await postChat(payload);
+  }
+
+  if (!result.ok) {
+    const errMsg =
+      result.json?.error?.message || result.json?.message || result.rawText.slice(0, 360);
+    const errCode = result.json?.error?.code || result.status;
+    throw new Error(`豆包视觉分析调用失败 [${errCode}]: ${errMsg}`);
+  }
+
+  const content = result.json?.choices?.[0]?.message?.content;
+  const textContent = Array.isArray(content)
+    ? content.map((part) => (typeof part === 'string' ? part : part?.text || '')).join('\n')
+    : String(content || '');
+
+  return {
+    json: parseJsonFromChatText(textContent),
+    model: resolvedModel,
+  };
+}
+
+/**
+ * Use Doubao VLM to extract ALL visible text items & product context from ANY image layout.
+ */
+export async function extractTextsWithDoubao({
+  apiKey,
+  baseUrl,
+  visionModel,
+  imageDataUri,
+}) {
+  const prompt = buildExtractTextsPrompt();
+  const { json, model } = await callDoubaoChatJson({
+    apiKey,
+    baseUrl,
+    visionModel,
+    messages: [
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: prompt },
+          { type: 'image_url', image_url: { url: imageDataUri } },
+        ],
+      },
+    ],
+    maxTokens: 2000,
+    timeoutMs: 60000,
+  });
+
+  const VALID_ROLES = new Set(['headline', 'subtitle', 'callout', 'ui', 'other']);
+  const rawItems = Array.isArray(json?.textItems) ? json.textItems : [];
+  const textItems = rawItems
+    .map((item, idx) => {
+      const text = String(item?.text || '').trim();
+      if (!text) return null;
+      const role = VALID_ROLES.has(item?.role) ? item.role : 'ui';
+      const lines = Math.max(
+        1,
+        Math.min(6, Number(item?.lines) || text.split(/\r?\n/).filter(Boolean).length || 1)
+      );
+      return {
+        id: String(item?.id || `t_${idx + 1}`),
+        role,
+        text,
+        lines,
+        keepOriginal: Boolean(item?.keepOriginal),
+        reason: String(item?.reason || '').trim(),
+      };
+    })
+    .filter(Boolean);
+
+  return {
+    appContext: String(json?.appContext || '').trim(),
+    textItems,
+    model,
+  };
+}
+
+/**
+ * Batch translate extracted headline blocks & phone UI text items into multiple target languages.
+ * Automatically chunks targetLanguages into groups of 5 to avoid JSON output truncation.
+ */
+export async function translateTextsWithDoubao({
+  apiKey,
+  baseUrl,
+  visionModel,
+  items = [],
+  targetLanguages = [],
+  customPrompt = '',
+  appContext = '',
+}) {
+  const cleanItems = (Array.isArray(items) ? items : []).filter((it) => it && it.id && it.text);
+  const cleanLangs = (Array.isArray(targetLanguages) ? targetLanguages : []).filter(
+    (l) => l && l.code && l.name
+  );
+  if (cleanItems.length === 0 || cleanLangs.length === 0) {
+    return { translations: {}, model: visionModel || '' };
+  }
+
+  const CHUNK_SIZE = 5;
+  const chunks = [];
+  for (let i = 0; i < cleanLangs.length; i += CHUNK_SIZE) {
+    chunks.push(cleanLangs.slice(i, i + CHUNK_SIZE));
+  }
+
+  const mergedTranslations = {};
+  let usedModel = visionModel || '';
+
+  const chunkResults = await runWithBoundedConcurrency(chunks, 2, async (langChunk) => {
+    const prompt = buildTranslateTextsPrompt({
+      items: cleanItems,
+      targetLanguages: langChunk,
+      customPrompt,
+      appContext,
+    });
+    const { json, model } = await callDoubaoChatJson({
+      apiKey,
+      baseUrl,
+      visionModel,
+      messages: [{ role: 'user', content: prompt }],
+      maxTokens: 3200,
+      timeoutMs: 60000,
+    });
+    usedModel = model || usedModel;
+    return json?.translations && typeof json.translations === 'object' ? json.translations : {};
+  });
+
+  for (const part of chunkResults) {
+    for (const [langCode, map] of Object.entries(part || {})) {
+      if (map && typeof map === 'object') {
+        mergedTranslations[langCode] = {
+          ...(mergedTranslations[langCode] || {}),
+          ...map,
+        };
+      }
+    }
+  }
+
+  return {
+    translations: mergedTranslations,
+    model: usedModel,
+  };
 }
