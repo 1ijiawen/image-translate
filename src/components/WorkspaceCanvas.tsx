@@ -619,7 +619,10 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
         }}
         className="fixed rounded-xl bg-white border border-[#E2E2DC] shadow-2xl p-1.5 z-50 text-left"
       >
-        <div className="px-2 py-1 text-[10.5px] font-medium text-[#71717A]">{title}</div>
+        <div className="px-2 py-1 flex items-center justify-between gap-2">
+          <span className="text-[10.5px] font-medium text-[#71717A]">{title}</span>
+          <span className="text-[10px] text-[#A1A1AA]">将沿用当前右侧栏配置</span>
+        </div>
         <div className="max-h-56 overflow-y-auto space-y-0.5">
           {availableModels.map((m) => {
             const insight = getModelInsight(providerId, m.id);
@@ -813,6 +816,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                     <button
                       type="button"
                       onClick={() => onRetryItem(item)}
+                      title="将按当前右侧栏「微调选项」与「尺寸对齐」重新生成"
                       className="px-3 py-1.5 rounded-lg bg-[#0F766E] hover:bg-[#0D655E] text-white text-[12px] font-medium inline-flex items-center gap-1 cursor-pointer"
                     >
                       <RefreshCw className="w-3 h-3" />
@@ -917,7 +921,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                   <button
                     type="button"
                     onClick={() => onRetryItem(item)}
-                    title="重新生成"
+                    title="将按当前右侧栏「微调选项」与「尺寸对齐」重新生成"
                     className="p-1.5 rounded-md hover:bg-[#F4F4F2] text-[#71717A] hover:text-[#18181B] transition-colors cursor-pointer"
                   >
                     <RefreshCw className="w-3.5 h-3.5" />
