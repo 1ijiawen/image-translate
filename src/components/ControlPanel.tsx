@@ -11,6 +11,7 @@ import {
   ZoomIn,
 } from 'lucide-react';
 import type {
+  FineTuningPreset,
   LanguagePreset,
   ProviderId,
   ResolutionTier,
@@ -26,6 +27,10 @@ import {
   findLanguageByCode,
 } from '../data/languages';
 import { areLangCodeSetsEqual } from '../utils/languagePresets';
+import {
+  areFineTuningValuesEqual,
+  MAX_KEEP_WORDS,
+} from '../utils/fineTuningPresets';
 
 interface ControlPanelProps {
   fileInputRef: React.RefObject<HTMLInputElement | null>;
@@ -65,13 +70,17 @@ interface ControlPanelProps {
   onKeepWordsChange: (val: string[]) => void;
   customPrompt: string;
   onCustomPromptChange: (val: string) => void;
+  fineTuningPresets: FineTuningPreset[];
+  onApplyFineTuningPreset: (preset: FineTuningPreset) => void;
+  onOpenCreateFineTuningPreset: (prefillCurrent: boolean) => void;
+  onOpenEditFineTuningPreset: (preset: FineTuningPreset) => void;
+  onOpenManageFineTuningPresets: () => void;
   isGenerating: boolean;
   progressText: string;
   onGenerate: () => void;
   onNewTask: () => void;
 }
 
-const MAX_KEEP_WORDS = 5;
 const CUSTOM_PROMPT_LINE_HEIGHT = 20;
 const CUSTOM_PROMPT_MIN_HEIGHT = CUSTOM_PROMPT_LINE_HEIGHT * 3;
 const CUSTOM_PROMPT_MAX_HEIGHT = CUSTOM_PROMPT_LINE_HEIGHT * 5;
@@ -114,6 +123,11 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
   onKeepWordsChange,
   customPrompt,
   onCustomPromptChange,
+  fineTuningPresets,
+  onApplyFineTuningPreset,
+  onOpenCreateFineTuningPreset,
+  onOpenEditFineTuningPreset,
+  onOpenManageFineTuningPresets,
   isGenerating,
   progressText,
   onGenerate,
@@ -268,6 +282,17 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
       selectedLangCodes.length > 0 &&
       languagePresets.some((p) => areLangCodeSetsEqual(p.langCodes, selectedLangCodes)),
     [languagePresets, selectedLangCodes]
+  );
+  const hasMatchingFineTuningPreset = useMemo(
+    () =>
+      (keepWords.length > 0 || customPrompt.trim().length > 0) &&
+      fineTuningPresets.some((p) =>
+        areFineTuningValuesEqual(
+          { keepWords: p.keepWords, customPrompt: p.customPrompt },
+          { keepWords, customPrompt }
+        )
+      ),
+    [fineTuningPresets, keepWords, customPrompt]
   );
   const activeModelInsight = useMemo(
     () => (activeImageModel ? getModelInsight(providerId, activeImageModel) : null),
@@ -959,6 +984,110 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
               </button>
             </div>
           </div>
+
+          {(showAdvanced || fineTuningPresets.length > 0) && (
+            <div className="mt-2 rounded-xl border border-[#EAEAE5] bg-[#FAFAF8] p-2">
+              <div className="flex items-center justify-between gap-2 mb-1.5">
+                <span className="text-[11px] font-medium text-[#71717A]">
+                  快捷预设
+                </span>
+                <div className="flex items-center gap-2 text-[11px]">
+                  {hasFineTuning && !hasMatchingFineTuningPreset ? (
+                    <button
+                      type="button"
+                      onClick={() => onOpenCreateFineTuningPreset(true)}
+                      className="text-[#0F766E] hover:underline font-medium inline-flex items-center gap-0.5 cursor-pointer"
+                    >
+                      <Plus className="w-3 h-3" />
+                      存为预设
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => onOpenCreateFineTuningPreset(false)}
+                      className="text-[#52524E] hover:text-[#18181B] font-medium inline-flex items-center gap-0.5 cursor-pointer"
+                    >
+                      <Plus className="w-3 h-3" />
+                      新建
+                    </button>
+                  )}
+                  {fineTuningPresets.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={onOpenManageFineTuningPresets}
+                      className="text-[#71717A] hover:text-[#18181B] cursor-pointer"
+                    >
+                      管理
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {fineTuningPresets.length === 0 ? (
+                <div className="text-[11px] text-[#A1A1AA] leading-snug py-0.5">
+                  暂无预设，填写保留词或补充要求后可点「存为预设」或「新建」
+                </div>
+              ) : (
+                <div className="flex flex-wrap gap-1.5">
+                  {fineTuningPresets.map((preset) => {
+                    const active = areFineTuningValuesEqual(
+                      { keepWords: preset.keepWords, customPrompt: preset.customPrompt },
+                      { keepWords, customPrompt }
+                    );
+                    const summaryParts: string[] = [];
+                    if (preset.keepWords.length > 0) {
+                      summaryParts.push(`保留词：${preset.keepWords.join('、')}`);
+                    }
+                    if (preset.customPrompt) {
+                      summaryParts.push(`补充要求：${preset.customPrompt}`);
+                    }
+                    return (
+                      <div
+                        key={preset.id}
+                        className={`group inline-flex items-center rounded-lg border text-[12px] transition-all overflow-hidden ${
+                          active
+                            ? 'border-[#0F766E] bg-teal-50/85 text-[#0F766E]'
+                            : 'border-[#E5E5E0] bg-white hover:border-[#A1A1AA] text-[#27272A]'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => onApplyFineTuningPreset(preset)}
+                          title={`点击应用：${summaryParts.join(' | ')}`}
+                          className="pl-2 pr-1.5 py-1 inline-flex items-center gap-1 cursor-pointer max-w-[190px]"
+                        >
+                          <span className={`truncate ${active ? 'font-semibold' : 'font-medium'}`}>
+                            {preset.name}
+                          </span>
+                          {preset.keepWords.length > 0 && (
+                            <span
+                              className={`text-[10.5px] font-mono tabular-nums shrink-0 ${
+                                active ? 'text-[#0F766E]/80' : 'text-[#A1A1AA]'
+                              }`}
+                            >
+                              {preset.keepWords.length}
+                            </span>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onOpenEditFineTuningPreset(preset)}
+                          title={`编辑或删除预设「${preset.name}」`}
+                          className={`pr-1.5 pl-1 py-1.5 border-l transition-colors cursor-pointer ${
+                            active
+                              ? 'border-[#0F766E]/20 text-[#0F766E]/75 hover:text-[#0F766E]'
+                              : 'border-[#EFEFEC] text-[#A1A1AA] hover:text-[#18181B]'
+                          }`}
+                        >
+                          <Pencil className="w-2.5 h-2.5" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
 
           {showAdvanced && (
             <div className="mt-2.5 space-y-3.5 bg-[#FAFAF8] border border-[#E5E5E0] rounded-xl p-3">

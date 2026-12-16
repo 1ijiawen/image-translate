@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import { X } from 'lucide-react';
 import type {
+  FineTuningPreset,
   HistoryTask,
   LanguagePreset,
   ModelSettings,
@@ -48,6 +49,12 @@ import {
   saveLanguagePresets,
   sanitizeLangCodes,
 } from './utils/languagePresets';
+import {
+  loadFineTuningPresets,
+  saveFineTuningPresets,
+  sanitizeKeepWords,
+  sanitizeCustomPrompt,
+} from './utils/fineTuningPresets';
 import { TopNav } from './components/TopNav';
 import { HistorySidebar } from './components/HistorySidebar';
 import { ControlPanel } from './components/ControlPanel';
@@ -57,34 +64,15 @@ import {
   LanguagePresetModal,
   type PresetModalMode,
 } from './components/LanguagePresetModal';
+import { FineTuningPresetModal } from './components/FineTuningPresetModal';
 import { ModelSettingsModal } from './components/ModelSettingsModal';
 import { HistoryDrawer } from './components/HistoryDrawer';
 import { SourceImageLightbox } from './components/SourceImageLightbox';
 
 const SETTINGS_STORAGE_KEY = 'image-translate-studio:settings:v1';
 const MODELS_CACHE_STORAGE_KEY = 'image-translate-studio:models-cache:v1';
-const MAX_KEEP_WORDS = 5;
 
-function normalizeKeepWords(raw?: string | string[]): string[] {
-  const items = Array.isArray(raw)
-    ? raw
-    : typeof raw === 'string'
-    ? raw.split(/[,，、;；\r\n]+/)
-    : [];
-  const seen = new Set<string>();
-  const normalized: string[] = [];
-  for (const item of items) {
-    const cleaned = String(item || '')
-      .trim()
-      .replace(/^["'“”‘’]+|["'“”‘’]+$/g, '')
-      .trim();
-    if (!cleaned || seen.has(cleaned)) continue;
-    seen.add(cleaned);
-    normalized.push(cleaned);
-    if (normalized.length >= MAX_KEEP_WORDS) break;
-  }
-  return normalized;
-}
+const normalizeKeepWords = sanitizeKeepWords;
 const ALLOWED_IMAGE_MIME_TYPES = new Set([
   'image/png',
   'image/jpeg',
@@ -303,6 +291,19 @@ export function App() {
     mode: PresetModalMode;
     editingPreset: LanguagePreset | null;
     prefillCodes?: string[];
+  }>({
+    open: false,
+    mode: 'manage',
+    editingPreset: null,
+  });
+  const [fineTuningPresets, setFineTuningPresets] = useState<FineTuningPreset[]>(
+    loadFineTuningPresets
+  );
+  const [fineTuningPresetModal, setFineTuningPresetModal] = useState<{
+    open: boolean;
+    mode: PresetModalMode;
+    editingPreset: FineTuningPreset | null;
+    prefill?: { keepWords: string[]; customPrompt: string };
   }>({
     open: false,
     mode: 'manage',
@@ -751,6 +752,71 @@ export function App() {
         return next;
       });
       showToast('已删除语言预设', 'info');
+    },
+    [showToast]
+  );
+
+  const handleApplyFineTuningPreset = useCallback(
+    (preset: FineTuningPreset) => {
+      setKeepWords(sanitizeKeepWords(preset.keepWords));
+      setCustomPrompt(sanitizeCustomPrompt(preset.customPrompt));
+      showToast(`已应用微调预设「${preset.name}」`, 'success');
+    },
+    [showToast]
+  );
+
+  const handleSaveFineTuningPreset = useCallback(
+    (input: { id?: string; name: string; keepWords: string[]; customPrompt: string }) => {
+      const now = Date.now();
+      const cleanName = input.name.trim();
+      const cleanWords = sanitizeKeepWords(input.keepWords);
+      const cleanPrompt = sanitizeCustomPrompt(input.customPrompt);
+      if (!cleanName || (cleanWords.length === 0 && !cleanPrompt)) return;
+
+      setFineTuningPresets((prev) => {
+        let next: FineTuningPreset[];
+        if (input.id) {
+          next = prev.map((p) =>
+            p.id === input.id
+              ? {
+                  ...p,
+                  name: cleanName,
+                  keepWords: cleanWords,
+                  customPrompt: cleanPrompt,
+                  updatedAt: now,
+                }
+              : p
+          );
+        } else {
+          const created: FineTuningPreset = {
+            id: `ft_preset_${now}_${Math.random().toString(36).slice(2, 7)}`,
+            name: cleanName,
+            keepWords: cleanWords,
+            customPrompt: cleanPrompt,
+            createdAt: now,
+            updatedAt: now,
+          };
+          next = [...prev, created];
+        }
+        saveFineTuningPresets(next);
+        return next;
+      });
+      showToast(
+        input.id ? `已更新微调预设「${cleanName}」` : `已保存微调预设「${cleanName}」`,
+        'success'
+      );
+    },
+    [showToast]
+  );
+
+  const handleDeleteFineTuningPreset = useCallback(
+    (id: string) => {
+      setFineTuningPresets((prev) => {
+        const next = prev.filter((p) => p.id !== id);
+        saveFineTuningPresets(next);
+        return next;
+      });
+      showToast('已删除微调预设', 'info');
     },
     [showToast]
   );
@@ -1718,6 +1784,30 @@ export function App() {
           onKeepWordsChange={setKeepWords}
           customPrompt={customPrompt}
           onCustomPromptChange={setCustomPrompt}
+          fineTuningPresets={fineTuningPresets}
+          onApplyFineTuningPreset={handleApplyFineTuningPreset}
+          onOpenCreateFineTuningPreset={(prefillCurrent) =>
+            setFineTuningPresetModal({
+              open: true,
+              mode: 'create',
+              editingPreset: null,
+              prefill: prefillCurrent ? { keepWords, customPrompt } : undefined,
+            })
+          }
+          onOpenEditFineTuningPreset={(preset) =>
+            setFineTuningPresetModal({
+              open: true,
+              mode: 'edit',
+              editingPreset: preset,
+            })
+          }
+          onOpenManageFineTuningPresets={() =>
+            setFineTuningPresetModal({
+              open: true,
+              mode: 'manage',
+              editingPreset: null,
+            })
+          }
           isGenerating={isGenerating}
           progressText={progressText}
           onGenerate={handleGenerate}
@@ -1745,6 +1835,20 @@ export function App() {
         onDeletePreset={handleDeleteLanguagePreset}
         onApplyPreset={handleApplyLanguagePreset}
         onClose={() => setPresetModal((prev) => ({ ...prev, open: false }))}
+      />
+
+      <FineTuningPresetModal
+        open={fineTuningPresetModal.open}
+        initialMode={fineTuningPresetModal.mode}
+        editingPreset={fineTuningPresetModal.editingPreset}
+        prefill={fineTuningPresetModal.prefill}
+        currentKeepWords={keepWords}
+        currentCustomPrompt={customPrompt}
+        presets={fineTuningPresets}
+        onSavePreset={handleSaveFineTuningPreset}
+        onDeletePreset={handleDeleteFineTuningPreset}
+        onApplyPreset={handleApplyFineTuningPreset}
+        onClose={() => setFineTuningPresetModal((prev) => ({ ...prev, open: false }))}
       />
 
       <ModelSettingsModal
