@@ -30,11 +30,13 @@ import {
   applyProviderProfileToSettings,
   carryOverAvailability,
   getEmptyProviderProfile,
+  getModelInsight,
   getProfileFromSettings,
   getProviderMeta,
   hasServerKeyForProvider,
   inferSupportedResolutions,
   mergeProbeResultsIntoModels,
+  pickPreferredImageModel,
 } from '../utils/providers';
 
 interface ModelSettingsModalProps {
@@ -245,9 +247,11 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
             let nextImage = curr.imageModel;
 
             if (!curr.useCustomModel) {
-              const preferredImage =
-                modelData.imageModels.find((m) => m.availability === 'available') ||
-                (modelData.probed ? undefined : modelData.imageModels[0]);
+              const preferredImage = pickPreferredImageModel(
+                targetProvider,
+                modelData.imageModels,
+                modelData.probed
+              );
               const currentInList = modelData.imageModels.find((m) => m.id === curr.imageModel);
               const currentBlocked =
                 currentInList?.availability === 'not_open' ||
@@ -626,6 +630,9 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
   const isSelectedBlocked =
     effectiveImageStatus.availability === 'not_open' ||
     effectiveImageStatus.availability === 'unavailable';
+  const effectiveImageInsight = effectiveImageModel
+    ? getModelInsight(activeProvider, effectiveImageModel)
+    : null;
 
   const handleSaveAndClose = () => {
     let nextSettings: ModelSettings = {
@@ -1102,6 +1109,29 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
                     </div>
                   )}
 
+                  {/* Low-IPM concurrency advisory for 5.5 (50 IPM) */}
+                  {hasAnyKey &&
+                    !isSelectedBlocked &&
+                    effectiveImageInsight?.ipmLimit &&
+                    effectiveImageInsight.ipmLimit <= 50 &&
+                    concurrency >= 3 && (
+                      <div className="px-3.5 py-2.5 rounded-xl bg-amber-50/90 border border-amber-200/80 flex items-center justify-between gap-3 text-[12px] text-amber-900">
+                        <div className="min-w-0">
+                          <span className="font-semibold">当前模型默认限流 {effectiveImageInsight.ipmLimit} IPM</span>
+                          <span className="text-amber-800">
+                            （每分钟最多 50 张），{concurrency} 路并发大批量跑图易触发 429；建议调低并发至 1~2 路或换用 5-0-flash。
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setConcurrency(2)}
+                          className="px-2.5 py-1 rounded-lg bg-white border border-amber-300 text-amber-900 hover:bg-amber-100/70 font-medium text-[11.5px] shrink-0 cursor-pointer"
+                        >
+                          调为 2 路
+                        </button>
+                      </div>
+                    )}
+
                   {isFetching ? (
                     <div className="py-10 rounded-xl bg-[#FAFAF8] border border-[#EFEFEC] flex flex-col items-center justify-center gap-2 text-[#71717A]">
                       <Loader2 className="w-5 h-5 animate-spin text-[#0F766E]" />
@@ -1225,6 +1255,15 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
                             const isBlocked = av === 'not_open' || av === 'unavailable';
                             const probeState = singleImageProbe[`${activeProvider}:${m.id}`];
                             const isRowProbing = Boolean(probeState?.loading) || isProbing;
+                            const insight = getModelInsight(activeProvider, m.id);
+                            const badgeToneClass =
+                              insight?.badgeTone === 'teal'
+                                ? 'bg-teal-50 text-[#0F766E] border-[#CBE3DF]'
+                                : insight?.badgeTone === 'indigo'
+                                  ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                                  : insight?.badgeTone === 'amber'
+                                    ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                    : 'bg-[#F4F4F2] text-[#52524E] border-[#E5E5E0]';
 
                             return (
                               <div
@@ -1254,7 +1293,7 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
                                     });
                                   }
                                 }}
-                                title={avInfo.message || m.id}
+                                title={insight ? `${insight.summary}${avInfo.message ? ` · ${avInfo.message}` : ''}` : (avInfo.message || m.id)}
                                 className={`group w-full px-3.5 py-2.5 rounded-xl border text-left flex items-center justify-between gap-3 transition-all cursor-pointer ${
                                   selected
                                     ? isBlocked
@@ -1280,7 +1319,7 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
                                   </span>
 
                                   <div className="min-w-0 flex-1">
-                                    <div className="flex items-center gap-2 min-w-0">
+                                    <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
                                       <span
                                         className={`text-[12.5px] font-mono font-semibold truncate ${
                                           isBlocked ? 'text-[#52524E]' : 'text-[#18181B]'
@@ -1288,10 +1327,17 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
                                       >
                                         {m.id}
                                       </span>
+                                      {insight && (
+                                        <span
+                                          className={`text-[10px] font-medium px-1.5 py-0.5 rounded border shrink-0 ${badgeToneClass}`}
+                                        >
+                                          {insight.badge}
+                                        </span>
+                                      )}
                                     </div>
-                                    {m.supportedResolutions && m.supportedResolutions.length > 0 && (
-                                      <div className="mt-1 flex items-center gap-1 flex-wrap">
-                                        {m.supportedResolutions.map((tier) => (
+                                    <div className="mt-1 flex items-center gap-1.5 flex-wrap">
+                                      {m.supportedResolutions &&
+                                        m.supportedResolutions.map((tier) => (
                                           <span
                                             key={tier}
                                             className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#F4F4F2] text-[#52524E]"
@@ -1299,8 +1345,13 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
                                             {tier}
                                           </span>
                                         ))}
-                                      </div>
-                                    )}
+                                      {insight && (
+                                        <span className="text-[10.5px] font-mono text-[#71717A]">
+                                          · {insight.priceLabel}
+                                          {insight.ipmLabel ? ` · ${insight.ipmLabel}` : ''}
+                                        </span>
+                                      )}
+                                    </div>
                                   </div>
                                 </div>
 

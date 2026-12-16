@@ -290,3 +290,179 @@ export function inferSupportedResolutions(
   }
   return ['1K', '2K', '4K'];
 }
+
+export type ModelBadgeTone = 'teal' | 'indigo' | 'amber' | 'slate';
+
+export interface ModelInsight {
+  badge: string;
+  badgeTone: ModelBadgeTone;
+  priceLabel: string;
+  ipmLimit?: number;
+  ipmLabel?: string;
+  summary: string;
+  /** Reference unit price in CNY for a single 1->1 image translation at the given tier */
+  unitPriceCny: (tier: ResolutionTier) => number;
+  /** True when >2.61M pixel tiers (e.g. 2K) jump significantly in price */
+  highResPriceWarning?: boolean;
+  /** Preference score for auto-picking default model (higher = preferred) */
+  autoPickPriority: number;
+}
+
+export function getModelInsight(
+  providerId: ProviderId,
+  modelId: string
+): ModelInsight | null {
+  if (providerId !== 'doubao') return null;
+  const id = String(modelId || '').toLowerCase().trim();
+  if (!id) return null;
+
+  if (id.includes('seedream-5-0-flash') || id.includes('seedream-5.0-flash')) {
+    return {
+      badge: '批量首选',
+      badgeTone: 'teal',
+      priceLabel: '¥0.12/张',
+      ipmLimit: 500,
+      ipmLabel: '500 IPM',
+      summary: '速度快、输入图不另收费，适合上百张批量本地化',
+      unitPriceCny: () => 0.12,
+      highResPriceWarning: false,
+      autoPickPriority: 100,
+    };
+  }
+
+  if (id.includes('seedream-5-5') || id.includes('seedream-5.5')) {
+    return {
+      badge: '排版精修',
+      badgeTone: 'indigo',
+      priceLabel: '¥0.18+/张',
+      ipmLimit: 50,
+      ipmLabel: '50 IPM 限流',
+      summary: '小字与复杂排版更稳；输入图 ¥0.05/张，默认 50 IPM 易限流',
+      unitPriceCny: (tier) => (tier === '2K' || tier === '3K' || tier === '4K' ? 0.33 : 0.18),
+      highResPriceWarning: true,
+      autoPickPriority: 80,
+    };
+  }
+
+  if (id.includes('seedream-5-0-pro') || id.includes('seedream-5.0-pro')) {
+    return {
+      badge: '高画质高价',
+      badgeTone: 'amber',
+      priceLabel: '¥0.30~0.60/张',
+      ipmLimit: 500,
+      ipmLabel: '500 IPM',
+      summary: '高阶设计模型，2K 档 ¥0.60/张，不建议作百张主力',
+      unitPriceCny: (tier) => (tier === '2K' || tier === '3K' || tier === '4K' ? 0.6 : 0.3),
+      highResPriceWarning: true,
+      autoPickPriority: 40,
+    };
+  }
+
+  if (
+    id.includes('seedream-5-0-lite') ||
+    id.includes('seedream-5.0-lite') ||
+    id.includes('seedream-5-0-260128') ||
+    id.includes('seedream-5-0')
+  ) {
+    return {
+      badge: '2K~4K 高清',
+      badgeTone: 'slate',
+      priceLabel: '约 ¥0.22/张',
+      ipmLimit: 500,
+      ipmLabel: '500 IPM',
+      summary: '支持 2K / 3K / 4K 高清输出（无 1K 档）',
+      unitPriceCny: () => 0.22,
+      highResPriceWarning: false,
+      autoPickPriority: 60,
+    };
+  }
+
+  if (id.includes('seedream-4-5') || id.includes('seedream-4.5')) {
+    return {
+      badge: '上一代高清',
+      badgeTone: 'slate',
+      priceLabel: '约 ¥0.25/张',
+      ipmLimit: 500,
+      ipmLabel: '500 IPM',
+      summary: '上一代模型，仅支持 2K / 4K',
+      unitPriceCny: () => 0.25,
+      highResPriceWarning: false,
+      autoPickPriority: 30,
+    };
+  }
+
+  if (id.includes('seedream-4-0') || id.includes('seedream-4.0')) {
+    return {
+      badge: '上一代 · 4K',
+      badgeTone: 'slate',
+      priceLabel: '¥0.20/张',
+      ipmLimit: 500,
+      ipmLabel: '500 IPM',
+      summary: '上一代模型（支持 4K），单价高于 5.0 Flash 且文字稳定性较弱',
+      unitPriceCny: () => 0.2,
+      highResPriceWarning: false,
+      autoPickPriority: 20,
+    };
+  }
+
+  if (id.includes('seedream-3-0') || id.includes('seedream-3.0')) {
+    return {
+      badge: '早期版本',
+      badgeTone: 'slate',
+      priceLabel: '—',
+      summary: '早期 1K / 2K 版本',
+      unitPriceCny: () => 0,
+      highResPriceWarning: false,
+      autoPickPriority: 10,
+    };
+  }
+
+  return null;
+}
+
+/**
+ * Pick the best default image model from a remote model list:
+ * Prefer available models; among available (or unprobed) models, prefer bulk-friendly
+ * 5.0 Flash over higher-cost / lower-IPM models such as 5.5 or 5.0 Pro.
+ */
+export function pickPreferredImageModel(
+  providerId: ProviderId,
+  imageModels: RemoteModelItem[],
+  probed?: boolean
+): RemoteModelItem | undefined {
+  if (!Array.isArray(imageModels) || imageModels.length === 0) return undefined;
+  const candidates = probed
+    ? imageModels.filter((m) => m.availability === 'available')
+    : imageModels.filter(
+        (m) => m.availability !== 'not_open' && m.availability !== 'unavailable'
+      );
+  if (candidates.length === 0) return undefined;
+
+  let best = candidates[0];
+  let bestScore = getModelInsight(providerId, best.id)?.autoPickPriority ?? 50;
+  for (let i = 1; i < candidates.length; i++) {
+    const score = getModelInsight(providerId, candidates[i].id)?.autoPickPriority ?? 50;
+    if (score > bestScore) {
+      best = candidates[i];
+      bestScore = score;
+    }
+  }
+  return best;
+}
+
+export function estimateBatchCostCny(
+  providerId: ProviderId,
+  modelId: string,
+  tier: ResolutionTier,
+  count: number
+): { unitPrice: number; totalPrice: number } | null {
+  if (!count || count <= 0) return null;
+  const insight = getModelInsight(providerId, modelId);
+  if (!insight) return null;
+  const unitPrice = insight.unitPriceCny(tier);
+  if (!unitPrice || unitPrice <= 0) return null;
+  return {
+    unitPrice,
+    totalPrice: Number((unitPrice * count).toFixed(2)),
+  };
+}

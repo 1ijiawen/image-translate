@@ -18,12 +18,17 @@ import {
   ZoomIn,
   ZoomOut,
   RotateCcw,
+  ChevronDown,
+  Sparkles,
 } from 'lucide-react';
 import type {
+  ProviderId,
+  RemoteModelItem,
   TranslationMode,
   TranslationResultItem,
   UploadedImage,
 } from '../types';
+import { getModelInsight } from '../utils/providers';
 import { CompareSlider } from './CompareSlider';
 import { SAMPLE_IMAGES, type SampleImageItem } from '../data/sampleImages';
 
@@ -32,11 +37,16 @@ interface WorkspaceCanvasProps {
   sourceImages: UploadedImage[];
   activeSourceImage: UploadedImage | null;
   results: TranslationResultItem[];
+  providerId: ProviderId;
+  activeImageModel: string;
+  availableModels: RemoteModelItem[];
+  isGenerating: boolean;
   onSelectPreviewImage: (id: string) => void;
   onSelectFiles: (files: FileList | File[], behavior?: 'auto' | 'append') => void;
   onLoadSampleImage: (sample: SampleImageItem) => void;
   loadingSampleId: string | null;
-  onRetryItem: (item: TranslationResultItem) => void;
+  onRetryItem: (item: TranslationResultItem, modelOverride?: string) => void;
+  onRetryFailed: () => void;
   onRemoveSourceImage: (id?: string) => void;
   onTriggerUpload: () => void;
   onOpenSettings: () => void;
@@ -73,11 +83,16 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
   sourceImages,
   activeSourceImage,
   results,
+  providerId,
+  activeImageModel,
+  availableModels,
+  isGenerating,
   onSelectPreviewImage,
   onSelectFiles,
   onLoadSampleImage,
   loadingSampleId,
   onRetryItem,
+  onRetryFailed,
   onRemoveSourceImage,
   onTriggerUpload,
   onOpenSettings,
@@ -90,6 +105,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
   const [showPromptPanel, setShowPromptPanel] = useState(false);
   const [zipping, setZipping] = useState(false);
   const [stageDragging, setStageDragging] = useState(false);
+  const [modelMenuItemId, setModelMenuItemId] = useState<string | null>(null);
 
   // Inline zoom & pan state for State 2 (pre-generation source preview)
   const [previewScale, setPreviewScale] = useState(1);
@@ -120,6 +136,21 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [lightboxItem]);
+
+  // Close per-card model picker on outside click or ESC
+  useEffect(() => {
+    if (!modelMenuItemId) return;
+    const close = () => setModelMenuItemId(null);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setModelMenuItemId(null);
+    };
+    window.addEventListener('click', close);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('click', close);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [modelMenuItemId]);
 
   const uniqueSources = useMemo(() => {
     const thumbById = new Map(sourceImages.map((s) => [s.id, s]));
@@ -199,6 +230,11 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
 
   const successResults = useMemo(
     () => results.filter((r) => r.status === 'success' && r.outputUrl),
+    [results]
+  );
+
+  const errorResults = useMemo(
+    () => results.filter((r) => r.status === 'error'),
     [results]
   );
 
@@ -533,6 +569,58 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
     );
   }
 
+  const renderModelOverrideMenu = (
+    item: TranslationResultItem,
+    menuKey: string,
+    title: string,
+    alignClass: string,
+    badgeLabel: string
+  ) => {
+    if (modelMenuItemId !== menuKey) return null;
+    return (
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className={`absolute bottom-full ${alignClass} mb-1.5 w-64 rounded-xl bg-white border border-[#E2E2DC] shadow-xl p-1.5 z-30 text-left`}
+      >
+        <div className="px-2 py-1 text-[10.5px] font-medium text-[#71717A]">{title}</div>
+        <div className="max-h-52 overflow-y-auto space-y-0.5">
+          {availableModels.map((m) => {
+            const insight = getModelInsight(providerId, m.id);
+            const isCurrent = m.id === (item.model || activeImageModel);
+            return (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => {
+                  setModelMenuItemId(null);
+                  onRetryItem(item, m.id);
+                }}
+                className="w-full px-2 py-1.5 rounded-lg hover:bg-[#F4F4F2] flex items-center justify-between gap-2 text-left cursor-pointer"
+              >
+                <div className="min-w-0">
+                  <div className="text-[11.5px] font-mono font-semibold text-[#18181B] truncate">
+                    {m.id}
+                  </div>
+                  {insight && (
+                    <div className="text-[10px] text-[#71717A] truncate">
+                      {insight.badge} · {insight.priceLabel}
+                      {insight.ipmLabel ? ` · ${insight.ipmLabel}` : ''}
+                    </div>
+                  )}
+                </div>
+                {isCurrent && (
+                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-teal-50 text-[#0F766E] shrink-0">
+                    {badgeLabel}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    );
+  };
+
   const renderResultCard = (item: TranslationResultItem) => {
     const safeFilename = `${item.sourceImageName.replace(/\.[^/.]+$/, '')}_${item.language.code}_${item.resolution}.png`;
     return (
@@ -607,13 +695,18 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                 alt="processing"
                 className="absolute inset-0 w-full h-full object-cover opacity-15 blur-xs"
               />
-              <div className="relative z-10 bg-white/95 px-5 py-3.5 rounded-xl shadow-sm border border-[#E5E5E0] flex flex-col items-center gap-2">
+              <div className="relative z-10 bg-white/95 px-5 py-3.5 rounded-xl shadow-sm border border-[#E5E5E0] flex flex-col items-center gap-2 max-w-[240px]">
                 <Loader2 className="w-5 h-5 text-[#0F766E] animate-spin" />
                 <div className="text-[13px] font-semibold text-[#18181B]">
                   {item.status === 'queued'
                     ? '排队中...'
                     : `正在翻译为 ${item.language.name}`}
                 </div>
+                {item.status === 'loading' && item.error && (
+                  <div className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200/80 rounded-md px-2 py-0.5 leading-snug">
+                    {item.error}
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -686,6 +779,31 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                       <RefreshCw className="w-3 h-3" />
                       重试
                     </button>
+                    {availableModels.length > 1 && (
+                      <div className="relative">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setModelMenuItemId((prev) =>
+                              prev === `${item.id}:err` ? null : `${item.id}:err`
+                            );
+                          }}
+                          className="px-2.5 py-1.5 rounded-lg border border-[#E5E5E0] bg-white hover:bg-[#F4F4F2] text-[#18181B] text-[12px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Sparkles className="w-3 h-3 text-[#0F766E]" />
+                          换模型重试
+                          <ChevronDown className="w-3 h-3 text-[#71717A]" />
+                        </button>
+                        {renderModelOverrideMenu(
+                          item,
+                          `${item.id}:err`,
+                          '选择模型单独重试此图',
+                          'left-1/2 -translate-x-1/2',
+                          '当前'
+                        )}
+                      </div>
+                    )}
                   </div>
                 </div>
               );
@@ -719,23 +837,63 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
 
         {/* Card Footer */}
         <div className="px-3.5 py-2 border-t border-[#EFEFEC] bg-white flex items-center justify-between gap-2">
-          <span
-            title={item.sourceImageName}
-            className="text-[11.5px] text-[#71717A] truncate max-w-[130px]"
-          >
-            {item.sourceImageName}
-          </span>
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span
+              title={item.sourceImageName}
+              className="text-[11.5px] text-[#71717A] truncate max-w-[115px]"
+            >
+              {item.sourceImageName}
+            </span>
+            {item.model && (
+              <span
+                title={`生成模型：${item.model}`}
+                className={`text-[10px] font-mono px-1.5 py-0.5 rounded truncate max-w-[110px] ${
+                  item.model !== activeImageModel
+                    ? 'bg-indigo-50 text-indigo-700'
+                    : 'bg-[#F4F4F2] text-[#71717A]'
+                }`}
+              >
+                {item.model.replace(/^doubao-seedream-/, 'sr-').replace(/-\d{6}$/, '')}
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-1 shrink-0">
             {item.status === 'success' && (
               <>
-                <button
-                  type="button"
-                  onClick={() => onRetryItem(item)}
-                  title="重新生成"
-                  className="p-1.5 rounded-md hover:bg-[#F4F4F2] text-[#71717A] hover:text-[#18181B] transition-colors cursor-pointer"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                </button>
+                {availableModels.length > 1 ? (
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setModelMenuItemId((prev) =>
+                          prev === `${item.id}:ok` ? null : `${item.id}:ok`
+                        );
+                      }}
+                      title="选择模型重绘此图"
+                      className="px-1.5 py-1 rounded-md hover:bg-[#F4F4F2] text-[#52524E] hover:text-[#18181B] text-[11px] font-medium inline-flex items-center gap-0.5 transition-colors cursor-pointer"
+                    >
+                      <Sparkles className="w-3 h-3 text-[#0F766E]" />
+                      <ChevronDown className="w-3 h-3 text-[#71717A]" />
+                    </button>
+                    {renderModelOverrideMenu(
+                      item,
+                      `${item.id}:ok`,
+                      '选择模型重绘此图',
+                      'right-0',
+                      '已用'
+                    )}
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => onRetryItem(item)}
+                    title="重新生成"
+                    className="p-1.5 rounded-md hover:bg-[#F4F4F2] text-[#71717A] hover:text-[#18181B] transition-colors cursor-pointer"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -890,8 +1048,20 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
             })}
           </div>
 
-          {/* Batch ZIP */}
+          {/* Batch Retry Failed + Batch ZIP */}
           <div className="flex items-center gap-2">
+            {errorResults.length > 0 && (
+              <button
+                type="button"
+                disabled={isGenerating}
+                onClick={onRetryFailed}
+                title="重试当前项目中所有失败的结果卡片"
+                className="h-8 px-3 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 disabled:opacity-40 text-rose-700 text-[12.5px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                重试全部失败 ({errorResults.length})
+              </button>
+            )}
             <button
               type="button"
               disabled={successResults.length === 0 || zipping}

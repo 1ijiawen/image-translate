@@ -89,6 +89,10 @@ export async function translateImageWithDoubao({
       body: JSON.stringify(bodyObj),
       signal: AbortSignal.timeout(120000),
     });
+    const retryAfterRaw = res.headers.get('retry-after');
+    const retryAfterSec = retryAfterRaw ? Number(retryAfterRaw) : NaN;
+    const retryAfterMs =
+      Number.isFinite(retryAfterSec) && retryAfterSec > 0 ? Math.round(retryAfterSec * 1000) : 0;
     const text = await res.text();
     let parsed;
     try {
@@ -96,7 +100,7 @@ export async function translateImageWithDoubao({
     } catch {
       throw new Error(`火山方舟返回非 JSON 响应 (${res.status}): ${text.slice(0, 300)}`);
     }
-    return { ok: res.ok, status: res.status, json: parsed, rawText: text };
+    return { ok: res.ok, status: res.status, json: parsed, rawText: text, retryAfterMs };
   }
 
   let result = await postGenerate(payload);
@@ -144,9 +148,15 @@ export async function translateImageWithDoubao({
       String(errCode).toLowerCase().includes('ratelimit') ||
       String(errCode).toLowerCase().includes('toomanyrequests');
     if (isRateLimit) {
-      throw new Error(
-        `触发接口频率限制 [429]，建议在「设置」中适当调低并发请求数后重试：${errMsg}`
+      const rateErr = new Error(
+        `触发接口频率限制 [429]，建议调低并发或换用 500 IPM 模型后重试：${errMsg}`
       );
+      rateErr.status = 429;
+      rateErr.isRateLimit = true;
+      if (result.retryAfterMs > 0) {
+        rateErr.retryAfterMs = result.retryAfterMs;
+      }
+      throw rateErr;
     }
     throw new Error(`豆包模型调用失败 [${errCode}]: ${errMsg}`);
   }

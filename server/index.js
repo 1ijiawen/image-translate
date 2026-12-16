@@ -268,8 +268,15 @@ app.post('/api/translate-image', async (req, res) => {
     });
   } catch (err) {
     console.error('[translate-image error]', err);
-    res.status(500).json({
+    const isRateLimit = Boolean(
+      err?.status === 429 ||
+        err?.isRateLimit ||
+        (typeof err?.message === 'string' && err.message.includes('[429]'))
+    );
+    res.status(isRateLimit ? 429 : 500).json({
       error: err.message || '图片翻译生成失败',
+      isRateLimit,
+      retryAfterMs: Number(err?.retryAfterMs) || 0,
       durationMs: Date.now() - startedAt,
     });
   }

@@ -25,6 +25,7 @@ import {
   isProviderEnabled,
   mergeProbeResultsIntoModels,
   normalizeProviderId,
+  pickPreferredImageModel,
 } from './utils/providers';
 import { MAX_SELECTED_LANGUAGES, findLanguageByCode } from './data/languages';
 import type { SampleImageItem } from './data/sampleImages';
@@ -253,6 +254,7 @@ export function App() {
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
   const storageNoticedTaskRef = useRef<string | null>(null);
+  const rateLimitUntilRef = useRef<number>(0);
 
   const handleRemoteModelsLoaded = useCallback(
     (providerId: ProviderId, res: RemoteModelsResponse | null) => {
@@ -284,6 +286,8 @@ export function App() {
   const [customPrompt, setCustomPrompt] = useState<string>('');
 
   const [results, setResults] = useState<TranslationResultItem[]>([]);
+  const resultsRef = useRef<TranslationResultItem[]>(results);
+  resultsRef.current = results;
   const [isGenerating, setIsGenerating] = useState(false);
   const [progressText, setProgressText] = useState('');
   const [loadingSampleId, setLoadingSampleId] = useState<string | null>(null);
@@ -373,9 +377,11 @@ export function App() {
 
         if (!prev.useCustomModel) {
           if (data.imageModels.length > 0) {
-            const preferredImage =
-              data.imageModels.find((m) => m.availability === 'available') ||
-              (data.probed ? undefined : data.imageModels[0]);
+            const preferredImage = pickPreferredImageModel(
+              providerId,
+              data.imageModels,
+              data.probed
+            );
             const currentInAll = data.imageModels.find((m) => m.id === prev.imageModel);
             const currentBlocked =
               currentInAll?.availability === 'not_open' ||
@@ -759,6 +765,13 @@ export function App() {
     ? settings.customImageModel.trim() || settings.imageModel
     : settings.imageModel;
 
+  const switchableModels = useMemo(() => {
+    if (!remoteModels?.ok) return [];
+    return remoteModels.imageModels.filter(
+      (m) => m.availability !== 'not_open' && m.availability !== 'unavailable'
+    );
+  }, [remoteModels]);
+
   // Dynamically determine supported resolutions for the currently selected model
   const supportedResolutions = useMemo<ResolutionTier[]>(() => {
     const remoteMatch = remoteModels?.ok
@@ -789,38 +802,121 @@ export function App() {
   }, [supportedResolutions, resolution]);
 
   const translateSingleItem = useCallback(
-    async (item: TranslationResultItem): Promise<TranslationResultItem> => {
+    async (item: TranslationResultItem, modelOverride?: string): Promise<TranslationResultItem> => {
+      const modelToUse = (modelOverride && modelOverride.trim()) || effectiveImageModel;
+      const remoteMatch = remoteModels?.ok
+        ? remoteModels.allModels.find((m) => m.id === modelToUse)
+        : undefined;
+      const tiers =
+        remoteMatch?.supportedResolutions && remoteMatch.supportedResolutions.length > 0
+          ? remoteMatch.supportedResolutions
+          : inferSupportedResolutions(settings.provider, modelToUse);
+      const resolvedTier: ResolutionTier = tiers.includes(item.resolution)
+        ? item.resolution
+        : tiers.includes('1K')
+          ? '1K'
+          : tiers[0] || item.resolution;
+
       setResults((prev) =>
-        prev.map((r) => (r.id === item.id ? { ...r, status: 'loading', error: undefined } : r))
+        prev.map((r) =>
+          r.id === item.id
+            ? { ...r, status: 'loading', error: undefined, resolution: resolvedTier }
+            : r
+        )
       );
 
       const targetWidth = item.sourceWidth || activeSourceImage?.width || 0;
       const targetHeight = item.sourceHeight || activeSourceImage?.height || 0;
 
       try {
-        const res = await fetch('/api/translate-image', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            provider: settings.provider,
-            apiKey: settings.apiKey,
-            baseUrl: settings.baseUrl,
-            imageModel: effectiveImageModel,
-            imageDataUri: item.sourceDataUri,
-            targetLanguage: item.language,
-            resolution: item.resolution,
-            sourceWidth: targetWidth,
-            sourceHeight: targetHeight,
-            matchSourceSize,
-            watermark: false,
-            keepWords,
-            customPrompt,
-          }),
-        });
+        const MAX_RATE_LIMIT_RETRIES = 2;
+        const BACKOFF_DELAYS_MS = [2500, 6500];
+        let data: {
+          outputUrl: string;
+          remoteUrl?: string;
+          prompt?: string;
+          model?: string;
+          durationMs?: number;
+          error?: string;
+          isRateLimit?: boolean;
+          retryAfterMs?: number;
+        } | null = null;
 
-        const data = await res.json();
-        if (!res.ok) {
-          throw new Error(data?.error || `HTTP ${res.status}`);
+        for (let attempt = 0; attempt <= MAX_RATE_LIMIT_RETRIES; attempt++) {
+          const cooldownWait = rateLimitUntilRef.current - Date.now();
+          if (cooldownWait > 0) {
+            await new Promise((resolve) => setTimeout(resolve, cooldownWait));
+          }
+
+          const res = await fetch('/api/translate-image', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              provider: settings.provider,
+              apiKey: settings.apiKey,
+              baseUrl: settings.baseUrl,
+              imageModel: modelToUse,
+              imageDataUri: item.sourceDataUri,
+              targetLanguage: item.language,
+              resolution: resolvedTier,
+              sourceWidth: targetWidth,
+              sourceHeight: targetHeight,
+              matchSourceSize,
+              watermark: false,
+              keepWords,
+              customPrompt,
+            }),
+          });
+
+          const parsed = await res.json().catch(() => ({}));
+          if (res.ok) {
+            data = parsed;
+            break;
+          }
+
+          const errMsg = String(parsed?.error || `HTTP ${res.status}`);
+          const isRateLimit =
+            res.status === 429 ||
+            Boolean(parsed?.isRateLimit) ||
+            errMsg.includes('[429]') ||
+            errMsg.toLowerCase().includes('ratelimit');
+
+          if (isRateLimit && attempt < MAX_RATE_LIMIT_RETRIES) {
+            const serverWait = Number(parsed?.retryAfterMs) || 0;
+            const baseDelay =
+              serverWait > 0 ? Math.min(serverWait, 20000) : BACKOFF_DELAYS_MS[attempt] || 6500;
+            const waitMs = baseDelay + Math.floor(Math.random() * 600);
+            rateLimitUntilRef.current = Math.max(rateLimitUntilRef.current, Date.now() + waitMs);
+            setResults((prev) =>
+              prev.map((r) =>
+                r.id === item.id
+                  ? {
+                      ...r,
+                      status: 'loading',
+                      error: `触发 429 限流，${Math.ceil(waitMs / 1000)}s 后自动重试 (${attempt + 1}/${MAX_RATE_LIMIT_RETRIES})...`,
+                    }
+                  : r
+              )
+            );
+            await new Promise((resolve) => setTimeout(resolve, waitMs));
+            setResults((prev) =>
+              prev.map((r) =>
+                r.id === item.id ? { ...r, status: 'loading', error: undefined } : r
+              )
+            );
+            continue;
+          }
+
+          if (isRateLimit) {
+            throw new Error(
+              `自动退避重试 ${MAX_RATE_LIMIT_RETRIES} 次后仍触发频率限制 [429]，建议调低并发或换用 5-0-flash：${errMsg}`
+            );
+          }
+          throw new Error(errMsg);
+        }
+
+        if (!data) {
+          throw new Error('翻译请求未返回有效结果');
         }
 
         let finalOutputUrl: string = data.outputUrl;
@@ -853,7 +949,9 @@ export function App() {
 
         const updated: TranslationResultItem = {
           ...item,
+          resolution: resolvedTier,
           status: 'success',
+          error: undefined,
           outputUrl: finalOutputUrl,
           outputWidth,
           outputHeight,
@@ -861,7 +959,7 @@ export function App() {
           rawOutputHeight,
           remoteUrl: data.remoteUrl,
           prompt: data.prompt,
-          model: data.model || effectiveImageModel,
+          model: data.model || modelToUse,
           durationMs: data.durationMs,
         };
         setResults((prev) => prev.map((r) => (r.id === item.id ? updated : r)));
@@ -876,11 +974,11 @@ export function App() {
             if (!prev || !prev.ok) return prevMap;
             const markNotOpen = (list: typeof prev.imageModels) =>
               list.map((m) =>
-                m.id === effectiveImageModel
+                m.id === modelToUse
                   ? {
                       ...m,
                       availability: 'not_open' as const,
-                      availabilityMessage: `当前账号尚未开通该模型（${effectiveImageModel}），请前往方舟开通管理开启`,
+                      availabilityMessage: `当前账号尚未开通该模型（${modelToUse}），请前往方舟开通管理开启`,
                     }
                   : m
               );
@@ -896,6 +994,7 @@ export function App() {
         }
         const failed: TranslationResultItem = {
           ...item,
+          resolution: resolvedTier,
           status: 'error',
           error: msg,
         };
@@ -903,7 +1002,16 @@ export function App() {
         return failed;
       }
     },
-    [settings, effectiveImageModel, keepWords, customPrompt, activeSourceImage, matchSourceSize, sizeFitMode]
+    [
+      settings,
+      effectiveImageModel,
+      remoteModels,
+      keepWords,
+      customPrompt,
+      activeSourceImage,
+      matchSourceSize,
+      sizeFitMode,
+    ]
   );
 
   const persistProjectHistory = useCallback(
@@ -1002,6 +1110,74 @@ export function App() {
     [effectiveImageModel, resolution, keepWords, customPrompt, showToast]
   );
 
+  const runBatchQueue = useCallback(
+    async ({
+      itemsToRun,
+      taskId,
+      taskCreatedAt,
+      targetSources,
+      effectiveMode,
+      progressVerb = '生成中',
+    }: {
+      itemsToRun: TranslationResultItem[];
+      taskId: string;
+      taskCreatedAt: number;
+      targetSources: UploadedImage[];
+      effectiveMode: TranslationMode;
+      progressVerb?: string;
+    }) => {
+      setIsGenerating(true);
+      let completedCount = 0;
+      setProgressText(`${progressVerb} 0/${itemsToRun.length}`);
+
+      const thumbCache = new Map<string, string>();
+      await Promise.all(
+        targetSources.map(async (img) => {
+          thumbCache.set(img.id, await createThumbDataUri(img.dataUri));
+        })
+      );
+
+      const concurrency = Math.max(1, Math.min(4, settings.concurrency || 2));
+      let nextIndex = 0;
+      const finishedItems: TranslationResultItem[] = new Array(itemsToRun.length);
+      let persistChain = Promise.resolve();
+
+      const worker = async () => {
+        while (nextIndex < itemsToRun.length) {
+          const currentIdx = nextIndex++;
+          const item = itemsToRun[currentIdx];
+          const done = await translateSingleItem(item);
+          finishedItems[currentIdx] = done;
+          completedCount++;
+          setProgressText(`${progressVerb} ${completedCount}/${itemsToRun.length}`);
+
+          if (done.status === 'success' && done.outputUrl) {
+            persistChain = persistChain.then(() =>
+              persistProjectHistory(
+                taskId,
+                resultsRef.current,
+                targetSources,
+                effectiveMode,
+                taskCreatedAt,
+                thumbCache
+              )
+            );
+          }
+        }
+      };
+
+      await Promise.all(
+        Array.from({ length: Math.min(concurrency, itemsToRun.length) }, () => worker())
+      );
+      await persistChain;
+
+      setIsGenerating(false);
+      setProgressText('');
+      return finishedItems;
+    },
+    [settings.concurrency, translateSingleItem, persistProjectHistory]
+  );
+
   const handleGenerate = async () => {
     if (sourceImages.length === 0) {
       showToast('请先上传或粘贴图片', 'error');
@@ -1092,55 +1268,14 @@ export function App() {
     }
 
     setResults((prev) => [...prev, ...queue]);
-    setIsGenerating(true);
-    let completedCount = 0;
-    setProgressText(`生成中 0/${queue.length}`);
-
-    const thumbCache = new Map<string, string>();
-    await Promise.all(
-      targetSources.map(async (img) => {
-        thumbCache.set(img.id, await createThumbDataUri(img.dataUri));
-      })
-    );
-
-    const concurrency = Math.max(1, Math.min(4, settings.concurrency || 2));
-    let nextIndex = 0;
-    const finishedItems: TranslationResultItem[] = new Array(queue.length);
-    let persistChain = Promise.resolve();
-
-    const worker = async () => {
-      while (nextIndex < queue.length) {
-        const currentIdx = nextIndex++;
-        const item = queue[currentIdx];
-        const done = await translateSingleItem(item);
-        finishedItems[currentIdx] = done;
-        completedCount++;
-        setProgressText(`生成中 ${completedCount}/${queue.length}`);
-
-        // Persist immediately after each successful image into this single project's HistoryTask
-        if (done.status === 'success' && done.outputUrl) {
-          const snapshot = [...existingResults, ...finishedItems.filter(Boolean)];
-          persistChain = persistChain.then(() =>
-            persistProjectHistory(
-              taskId,
-              snapshot,
-              targetSources,
-              effectiveMode,
-              taskCreatedAt,
-              thumbCache
-            )
-          );
-        }
-      }
-    };
-
-    await Promise.all(
-      Array.from({ length: Math.min(concurrency, queue.length) }, () => worker())
-    );
-    await persistChain;
-
-    setIsGenerating(false);
-    setProgressText('');
+    const finishedItems = await runBatchQueue({
+      itemsToRun: queue,
+      taskId,
+      taskCreatedAt,
+      targetSources,
+      effectiveMode,
+      progressVerb: '生成中',
+    });
 
     const newlySucceeded = finishedItems.filter((i) => i && i.status === 'success' && i.outputUrl);
     if (newlySucceeded.length > 0) {
@@ -1151,7 +1286,11 @@ export function App() {
     }
   };
 
-  const handleRetryItem = async (item: TranslationResultItem) => {
+  const handleRetryFailed = async () => {
+    if (isGenerating) return;
+    const failedItems = results.filter((r) => r.status === 'error');
+    if (failedItems.length === 0) return;
+
     const hasApiKey = Boolean(
       settings.apiKey.trim() || hasServerKeyForProvider(settings.provider, serverConfig)
     );
@@ -1159,11 +1298,53 @@ export function App() {
       setShowSettings(true);
       return;
     }
-    const done = await translateSingleItem(item);
+
+    const taskId = activeTaskId || `task_${Date.now()}`;
+    if (!activeTaskId) setActiveTaskId(taskId);
+    const existingHistoryItem = historyItems.find((h) => h.id === taskId);
+    const taskCreatedAt = existingHistoryItem?.createdAt || Date.now();
+    const effectiveMode: TranslationMode =
+      mode === 'many-to-one' && sourceImages.length === 1 ? 'one-to-many' : mode;
+    const targetSources =
+      effectiveMode === 'many-to-one' ? sourceImages : sourceImages.slice(0, 1);
+
+    const failedIds = new Set(failedItems.map((f) => f.id));
+    setResults((prev) =>
+      prev.map((r) => (failedIds.has(r.id) ? { ...r, status: 'queued', error: undefined } : r))
+    );
+
+    const finishedItems = await runBatchQueue({
+      itemsToRun: failedItems,
+      taskId,
+      taskCreatedAt,
+      targetSources,
+      effectiveMode,
+      progressVerb: '重试中',
+    });
+
+    const recovered = finishedItems.filter((i) => i && i.status === 'success' && i.outputUrl).length;
+    if (recovered === failedItems.length) {
+      showToast(`失败项已全部重试成功 (${recovered}/${failedItems.length})`, 'success');
+    } else if (recovered > 0) {
+      showToast(`重试完成：${recovered}/${failedItems.length} 张成功`, 'info');
+    } else {
+      showToast('失败项重试均未成功，请检查错误提示或模型配置', 'error');
+    }
+  };
+
+  const handleRetryItem = async (item: TranslationResultItem, modelOverride?: string) => {
+    const hasApiKey = Boolean(
+      settings.apiKey.trim() || hasServerKeyForProvider(settings.provider, serverConfig)
+    );
+    if (!hasApiKey) {
+      setShowSettings(true);
+      return;
+    }
+    const done = await translateSingleItem(item, modelOverride);
     if (done.status === 'success' && sourceImages.length > 0) {
       const taskId = activeTaskId || `task_${Date.now()}`;
       if (!activeTaskId) setActiveTaskId(taskId);
-      const updatedAll = results.map((r) => (r.id === item.id ? done : r));
+      const updatedAll = resultsRef.current.map((r) => (r.id === item.id ? done : r));
       const existingHistoryItem = historyItems.find((h) => h.id === taskId);
       const effectiveMode: TranslationMode =
         mode === 'many-to-one' && sourceImages.length === 1 ? 'one-to-many' : mode;
@@ -1177,6 +1358,9 @@ export function App() {
         effectiveMode,
         existingHistoryItem?.createdAt
       );
+      if (modelOverride && modelOverride !== effectiveImageModel) {
+        showToast(`已使用 ${modelOverride} 重绘完成`, 'success');
+      }
     }
   };
 
@@ -1338,11 +1522,16 @@ export function App() {
           sourceImages={sourceImages}
           activeSourceImage={activeSourceImage}
           results={results}
+          providerId={settings.provider}
+          activeImageModel={effectiveImageModel}
+          availableModels={switchableModels}
+          isGenerating={isGenerating}
           onSelectPreviewImage={setActivePreviewId}
           onSelectFiles={handleSelectFiles}
           onLoadSampleImage={handleLoadSampleImage}
           loadingSampleId={loadingSampleId}
           onRetryItem={handleRetryItem}
+          onRetryFailed={handleRetryFailed}
           onRemoveSourceImage={handleRemoveSourceImage}
           onTriggerUpload={() => fileInputRef.current?.click()}
           onOpenSettings={() => setShowSettings(true)}
@@ -1355,6 +1544,9 @@ export function App() {
           sourceImages={sourceImages}
           activeSourceImage={activeSourceImage}
           hasResults={results.length > 0}
+          providerId={settings.provider}
+          activeImageModel={effectiveImageModel}
+          concurrency={settings.concurrency || 2}
           onSelectPreviewImage={setActivePreviewId}
           onInspectSourceImage={setInspectedSourceImage}
           onSelectFiles={handleSelectFiles}

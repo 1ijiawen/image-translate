@@ -12,11 +12,13 @@ import {
 } from 'lucide-react';
 import type {
   LanguagePreset,
+  ProviderId,
   ResolutionTier,
   TranslationMode,
   UploadedImage,
 } from '../types';
 import type { SizeFitMode } from '../utils/imageResize';
+import { estimateBatchCostCny, getModelInsight } from '../utils/providers';
 import {
   PRIMARY_LANGUAGES,
   MORE_LANGUAGES,
@@ -32,6 +34,9 @@ interface ControlPanelProps {
   sourceImages: UploadedImage[];
   activeSourceImage: UploadedImage | null;
   hasResults: boolean;
+  providerId: ProviderId;
+  activeImageModel: string;
+  concurrency: number;
   onSelectPreviewImage: (id: string) => void;
   onInspectSourceImage: (image: UploadedImage) => void;
   onSelectFiles: (files: FileList | File[], behavior?: 'auto' | 'append') => void;
@@ -78,6 +83,9 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
   sourceImages,
   activeSourceImage,
   hasResults,
+  providerId,
+  activeImageModel,
+  concurrency,
   onSelectPreviewImage,
   onInspectSourceImage,
   onSelectFiles,
@@ -260,6 +268,28 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
       selectedLangCodes.length > 0 &&
       languagePresets.some((p) => areLangCodeSetsEqual(p.langCodes, selectedLangCodes)),
     [languagePresets, selectedLangCodes]
+  );
+  const activeModelInsight = useMemo(
+    () => (activeImageModel ? getModelInsight(providerId, activeImageModel) : null),
+    [providerId, activeImageModel]
+  );
+  const batchCostEstimate = useMemo(
+    () =>
+      activeImageModel && totalGenerateCount > 0
+        ? estimateBatchCostCny(providerId, activeImageModel, resolution, totalGenerateCount)
+        : null,
+    [providerId, activeImageModel, resolution, totalGenerateCount]
+  );
+  const showLowIpmWarning = Boolean(
+    activeModelInsight?.ipmLimit &&
+      activeModelInsight.ipmLimit <= 50 &&
+      totalGenerateCount > 0 &&
+      (totalGenerateCount >= 20 || concurrency >= 3)
+  );
+  const showHighResTierWarning = Boolean(
+    activeModelInsight?.highResPriceWarning &&
+      totalGenerateCount > 0 &&
+      (resolution === '2K' || resolution === '3K' || resolution === '4K')
   );
 
   const handleDrop = (e: React.DragEvent) => {
@@ -1086,6 +1116,29 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
 
       {/* Sticky Bottom Action Bar */}
       <div className="p-3.5 border-t border-[#E5E5E0] bg-white shrink-0 space-y-2">
+        {batchCostEstimate && (
+          <div className="px-2.5 py-1.5 rounded-lg bg-[#FAFAF8] border border-[#E5E5E0] text-[11px] text-[#52524E] flex items-center justify-between gap-2 tabular-nums">
+            <span>
+              参考费用：约{' '}
+              <strong className="font-mono text-[#18181B]">
+                ¥{batchCostEstimate.totalPrice.toFixed(2)}
+              </strong>
+            </span>
+            <span className="font-mono text-[#71717A]">
+              ¥{batchCostEstimate.unitPrice.toFixed(2)}/张 × {totalGenerateCount}
+            </span>
+          </div>
+        )}
+        {showLowIpmWarning && (
+          <div className="px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200/80 text-[11px] text-amber-900 leading-snug">
+            当前模型默认 {activeModelInsight?.ipmLimit} IPM 限流，大批量建议用 5-0-flash 或 1~2 路并发（已开启 429 自动重试）。
+          </div>
+        )}
+        {showHighResTierWarning && (
+          <div className="px-2.5 py-1.5 rounded-lg bg-amber-50/70 border border-amber-200/70 text-[11px] text-amber-800 leading-snug">
+            当前模型 {resolution} 档位（&gt;261 万像素）单价显著高于 1K / 1.5K。
+          </div>
+        )}
         {totalGenerateCount >= 20 && (
           <div className="px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200/80 text-[11px] text-amber-800 leading-snug">
             本批共 {totalGenerateCount} 张，若超出浏览器本地存储上限将自动清理最早的历史记录，建议生成后及时打包下载。
