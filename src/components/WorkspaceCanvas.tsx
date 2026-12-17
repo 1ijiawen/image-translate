@@ -51,13 +51,11 @@ interface WorkspaceCanvasProps {
   onOpenSettings: () => void;
 }
 
-type QcFilter = 'all' | 'passed' | 'failed' | 'pending' | 'error' | 'unchecked' | 'excluded';
+type QcFilter = 'all' | 'passed' | 'failed';
 
 function matchesQcFilter(item: TranslationResultItem, filter: QcFilter): boolean {
   if (filter === 'all') return true;
   if (item.status !== 'success') return false;
-  if (filter === 'excluded') return Boolean(item.excluded);
-  if (filter === 'unchecked') return !item.qcStatus;
   return item.qcStatus === filter;
 }
 
@@ -65,10 +63,6 @@ const QC_FILTER_OPTIONS: Array<{ key: QcFilter; label: string }> = [
   { key: 'all', label: '全部' },
   { key: 'passed', label: '质检通过' },
   { key: 'failed', label: '质检未通过' },
-  { key: 'pending', label: '质检中' },
-  { key: 'error', label: '质检异常' },
-  { key: 'unchecked', label: '未质检' },
-  { key: 'excluded', label: '已排除' },
 ];
 
 function buildExportFileBase(item: TranslationResultItem): string {
@@ -287,10 +281,6 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
       all: scopeResults.length,
       passed: scopedSuccess.filter((r) => r.qcStatus === 'passed').length,
       failed: scopedSuccess.filter((r) => r.qcStatus === 'failed').length,
-      pending: scopedSuccess.filter((r) => r.qcStatus === 'pending').length,
-      error: scopedSuccess.filter((r) => r.qcStatus === 'error').length,
-      unchecked: scopedSuccess.filter((r) => !r.qcStatus).length,
-      excluded: scopedSuccess.filter((r) => Boolean(r.excluded)).length,
     } satisfies Record<QcFilter, number>;
   }, [scopeResults]);
 
@@ -726,7 +716,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                 : 'border-[#E8F2F0]'
           }`}
         >
-          <div className="flex items-center gap-2 min-w-0">
+          <div className="flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
             {isSelected && (
               <span className="px-1.5 py-0.5 rounded bg-[#078463] text-white text-[10px] font-semibold shrink-0">
                 已选中
@@ -741,7 +731,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
             </span>
             {item.language.nativeName && item.language.nativeName !== item.language.name && (
               <span
-                className={`text-[11px] truncate ${isExcluded ? 'text-[#8DA7A4]' : 'text-[#657E7C]'}`}
+                className={`text-[11px] min-w-0 truncate ${isExcluded ? 'text-[#8DA7A4]' : 'text-[#657E7C]'}`}
               >
                 {item.language.nativeName}
               </span>
@@ -772,14 +762,10 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                   [item.qcSummary, ...(item.qcIssues || [])].filter(Boolean).join('；') ||
                   'AI 质检未通过'
                 }
-                className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border text-[10px] font-medium shrink-0 ${
-                  isExcluded
-                    ? 'bg-rose-50 border-rose-200/90 text-rose-700'
-                    : 'bg-amber-50 border-amber-200/90 text-amber-800'
-                }`}
+                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border text-[10px] font-medium shrink-0 bg-rose-50 border-rose-200/90 text-rose-700"
               >
                 <ShieldAlert className="w-2.5 h-2.5" />
-                {isExcluded ? '质检未通过 · 已排除' : '质检未通过 · 已恢复'}
+                质检不通过
               </span>
             )}
             {item.status === 'success' && item.qcStatus === 'error' && (
@@ -821,7 +807,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                 {(item.durationMs / 1000).toFixed(1)}s
               </span>
             )}
-            {item.status === 'success' && (
+            {item.status === 'success' && !isExcluded && (
               <button
                 type="button"
                 disabled={isGenerating}
@@ -829,26 +815,11 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                   e.stopPropagation();
                   onToggleExcludeItem(item);
                 }}
-                title={
-                  isExcluded
-                    ? '恢复导出，重新纳入打包下载'
-                    : '排除此卡片，不纳入打包下载'
-                }
-                aria-label={isExcluded ? '恢复导出' : '排除导出'}
-                className={`ml-0.5 h-6 rounded-md font-sans text-[11px] font-medium inline-flex items-center justify-center gap-1 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
-                  isExcluded
-                    ? 'px-2 bg-white border border-[#A9E7D0] text-[#078463] hover:bg-emerald-50'
-                    : 'w-6 text-[#8DA7A4] hover:text-[#142B2B] hover:bg-[#E8F2F0]'
-                }`}
+                title="排除此卡片，不纳入打包下载"
+                aria-label="排除导出"
+                className="ml-0.5 h-6 w-6 rounded-md font-sans text-[11px] font-medium inline-flex items-center justify-center gap-1 transition-colors cursor-pointer text-[#8DA7A4] hover:text-[#142B2B] hover:bg-[#E8F2F0] disabled:opacity-40 disabled:cursor-not-allowed"
               >
-                {isExcluded ? (
-                  <>
-                    <Eye className="w-3 h-3" />
-                    <span>恢复</span>
-                  </>
-                ) : (
-                  <EyeOff className="w-3.5 h-3.5" />
-                )}
+                <EyeOff className="w-3.5 h-3.5" />
               </button>
             )}
           </div>
@@ -1358,14 +1329,10 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                 type="button"
                 aria-pressed={active}
                 onClick={() => setSelectedQcFilter(opt.key)}
-                title={
-                  opt.key === 'excluded'
-                    ? '显示已被排除导出的卡片（筛选仅影响查看，不改变打包内容）'
-                    : '按 AI 质检状态筛选卡片（筛选仅影响查看，不改变打包内容）'
-                }
+                title="按 AI 质检状态筛选卡片（筛选仅影响查看，不改变打包内容）"
                 className={`px-2.5 py-1 rounded-lg text-[11.5px] font-medium transition-colors shrink-0 cursor-pointer inline-flex items-center gap-1 ${
                   active
-                    ? opt.key === 'failed' || opt.key === 'excluded'
+                    ? opt.key === 'failed'
                       ? 'bg-rose-600 text-white shadow-[0_4px_12px_-7px_rgba(225,29,72,0.5)]'
                       : 'bg-[#078463] text-white shadow-[0_4px_12px_-7px_rgba(7,132,99,0.55)]'
                     : 'bg-[#F1F6F5] text-[#3F605C] hover:text-[#078463] hover:bg-emerald-50'
