@@ -256,7 +256,7 @@ export function App() {
   const [sizeFitMode, setSizeFitMode] = useState<SizeFitMode>('contain-stretch');
   const [countPerPair, setCountPerPair] = useState<number>(1);
   const [customPrompt, setCustomPrompt] = useState<string>('');
-  const [reviewCopyBeforeRender, setReviewCopyBeforeRender] = useState<boolean>(false);
+  const [autoConfirmCopyBeforeRender, setAutoConfirmCopyBeforeRender] = useState<boolean>(false);
   const [autoQcAfterRender, setAutoQcAfterRender] = useState<boolean>(false);
   const [copyReviewDialog, setCopyReviewDialog] = useState<{
     session: CopyReviewSession;
@@ -1063,8 +1063,8 @@ export function App() {
         }
       };
 
-      // Optional interactive pre-render copy review
-      if (allowInteractiveReview && reviewCopyBeforeRender && textItemsToTranslate.length > 0) {
+      // Interactive pre-render copy review (default when autoConfirmCopyBeforeRender is OFF)
+      if (allowInteractiveReview && !autoConfirmCopyBeforeRender && textItemsToTranslate.length > 0) {
         setProgressText('等待核对译文...');
         const reviewResult = await new Promise<{
           plans: Map<string, LockedTranslationPlan> | null;
@@ -1150,7 +1150,7 @@ export function App() {
       settings.apiKey,
       settings.baseUrl,
       customPrompt,
-      reviewCopyBeforeRender,
+      autoConfirmCopyBeforeRender,
       showToast,
     ]
   );
@@ -2474,8 +2474,8 @@ export function App() {
           resolution={resolution}
           supportedResolutions={supportedResolutions}
           onResolutionChange={setResolution}
-          reviewCopyBeforeRender={reviewCopyBeforeRender}
-          onReviewCopyBeforeRenderChange={setReviewCopyBeforeRender}
+          autoConfirmCopyBeforeRender={autoConfirmCopyBeforeRender}
+          onAutoConfirmCopyBeforeRenderChange={setAutoConfirmCopyBeforeRender}
           autoQcAfterRender={autoQcAfterRender}
           onAutoQcAfterRenderChange={setAutoQcAfterRender}
           matchSourceSize={matchSourceSize}

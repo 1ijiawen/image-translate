@@ -64,8 +64,8 @@ interface ControlPanelProps {
   resolution: ResolutionTier;
   supportedResolutions: ResolutionTier[];
   onResolutionChange: (res: ResolutionTier) => void;
-  reviewCopyBeforeRender: boolean;
-  onReviewCopyBeforeRenderChange: (val: boolean) => void;
+  autoConfirmCopyBeforeRender: boolean;
+  onAutoConfirmCopyBeforeRenderChange: (val: boolean) => void;
   autoQcAfterRender: boolean;
   onAutoQcAfterRenderChange: (val: boolean) => void;
   matchSourceSize: boolean;
@@ -126,8 +126,8 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
   resolution,
   supportedResolutions,
   onResolutionChange,
-  reviewCopyBeforeRender,
-  onReviewCopyBeforeRenderChange,
+  autoConfirmCopyBeforeRender,
+  onAutoConfirmCopyBeforeRenderChange,
   autoQcAfterRender,
   onAutoQcAfterRenderChange,
   matchSourceSize,
@@ -921,26 +921,26 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0">
                 <div className="text-[12.5px] font-medium text-[#18181B]">
-                  生成前核对译文
+                  生成前 AI 自动确认
                 </div>
                 <div className="text-[11px] text-[#52524E] mt-0.5 leading-snug">
-                  {reviewCopyBeforeRender
-                    ? 'VLM 意译后先弹窗审校修改，确认再送生图'
-                    : '由 VLM 自动意译并锁词，直接重绘出图'}
+                  {autoConfirmCopyBeforeRender
+                    ? '跳过人工审核，由 VLM 自动意译并锁词直接出图'
+                    : 'VLM 意译后先弹窗人工审核，确认再送生图'}
                 </div>
               </div>
               <button
                 type="button"
                 role="switch"
-                aria-checked={reviewCopyBeforeRender}
-                onClick={() => onReviewCopyBeforeRenderChange(!reviewCopyBeforeRender)}
+                aria-checked={autoConfirmCopyBeforeRender}
+                onClick={() => onAutoConfirmCopyBeforeRenderChange(!autoConfirmCopyBeforeRender)}
                 className={`relative inline-flex h-5 w-9 shrink-0 rounded-full border-2 border-transparent transition-colors cursor-pointer ${
-                  reviewCopyBeforeRender ? 'bg-[#0F766E]' : 'bg-[#D4D4CE]'
+                  autoConfirmCopyBeforeRender ? 'bg-[#0F766E]' : 'bg-[#D4D4CE]'
                 }`}
               >
                 <span
                   className={`pointer-events-none inline-block h-4 w-4 rounded-full bg-white shadow-xs transform transition-transform ${
-                    reviewCopyBeforeRender ? 'translate-x-4' : 'translate-x-0'
+                    autoConfirmCopyBeforeRender ? 'translate-x-4' : 'translate-x-0'
                   }`}
                 />
               </button>
