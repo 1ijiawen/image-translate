@@ -45,25 +45,11 @@ interface WorkspaceCanvasProps {
   onSelectCard: (item: TranslationResultItem | null) => void;
   onRetryItem: (item: TranslationResultItem) => void;
   onRetryFailed: () => void;
-  onToggleExcludeItem: (item: TranslationResultItem) => void;
+  onRestoreExcludedItem: (item: TranslationResultItem) => void;
   onRemoveSourceImage: (id?: string) => void;
   onTriggerUpload: () => void;
   onOpenSettings: () => void;
 }
-
-type QcFilter = 'all' | 'passed' | 'failed';
-
-function matchesQcFilter(item: TranslationResultItem, filter: QcFilter): boolean {
-  if (filter === 'all') return true;
-  if (item.status !== 'success') return false;
-  return item.qcStatus === filter;
-}
-
-const QC_FILTER_OPTIONS: Array<{ key: QcFilter; label: string }> = [
-  { key: 'all', label: '全部' },
-  { key: 'passed', label: '质检通过' },
-  { key: 'failed', label: '质检未通过' },
-];
 
 function buildExportFileBase(item: TranslationResultItem): string {
   const safeBase =
@@ -117,7 +103,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
   onSelectCard,
   onRetryItem,
   onRetryFailed,
-  onToggleExcludeItem,
+  onRestoreExcludedItem,
   onRemoveSourceImage,
   onTriggerUpload,
   onOpenSettings,
@@ -126,7 +112,6 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
   const isManyToOne = mode === 'many-to-one';
   const [selectedSourceFilter, setSelectedSourceFilter] = useState<string>('all');
   const [selectedLangFilter, setSelectedLangFilter] = useState<string>('all');
-  const [selectedQcFilter, setSelectedQcFilter] = useState<QcFilter>('all');
   const [lightboxItemId, setLightboxItemId] = useState<string | null>(null);
   const lightboxItem = useMemo(
     () => (lightboxItemId ? results.find((r) => r.id === lightboxItemId) || null : null),
@@ -192,6 +177,11 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
     };
   }, [zipMenuOpen]);
 
+  // 单图模式不需要按语种/原图分组目录，打包直接是一层平铺文件。
+  useEffect(() => {
+    if (!isManyToOne) setZipMenuOpen(false);
+  }, [isManyToOne]);
+
   const successResults = useMemo(
     () => results.filter((r) => r.status === 'success' && r.outputUrl),
     [results]
@@ -254,12 +244,6 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
     }
   }, [uniqueLanguages, selectedLangFilter]);
 
-  // A new/changed project starts with the full QC view again.
-  const firstResultId = results[0]?.id || '';
-  useEffect(() => {
-    setSelectedQcFilter('all');
-  }, [firstResultId]);
-
   const scopeResults = useMemo(
     () =>
       results.filter(
@@ -270,26 +254,13 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
     [results, selectedSourceFilter, selectedLangFilter]
   );
 
-  const filteredResults = useMemo(
-    () => scopeResults.filter((r) => matchesQcFilter(r, selectedQcFilter)),
-    [scopeResults, selectedQcFilter]
-  );
-
-  const qcFilterCounts = useMemo(() => {
-    const scopedSuccess = scopeResults.filter((r) => r.status === 'success' && r.outputUrl);
-    return {
-      all: scopeResults.length,
-      passed: scopedSuccess.filter((r) => r.qcStatus === 'passed').length,
-      failed: scopedSuccess.filter((r) => r.qcStatus === 'failed').length,
-    } satisfies Record<QcFilter, number>;
-  }, [scopeResults]);
+  const filteredResults = scopeResults;
 
   const groupedBySource = useMemo(() => {
     if (
       uniqueSources.length <= 1 ||
       selectedSourceFilter !== 'all' ||
-      selectedLangFilter !== 'all' ||
-      selectedQcFilter !== 'all'
+      selectedLangFilter !== 'all'
     ) {
       return null;
     }
@@ -299,12 +270,11 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
         items: filteredResults.filter((r) => r.sourceImageId === src.id),
       }))
       .filter((g) => g.items.length > 0);
-  }, [uniqueSources, selectedSourceFilter, selectedLangFilter, selectedQcFilter, filteredResults]);
+  }, [uniqueSources, selectedSourceFilter, selectedLangFilter, filteredResults]);
 
   const resetCardFilters = () => {
     setSelectedSourceFilter('all');
     setSelectedLangFilter('all');
-    setSelectedQcFilter('all');
   };
 
   const errorResults = useMemo(
@@ -317,6 +287,19 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
     [results]
   );
 
+  const qcFailedCount = useMemo(
+    () => results.filter((r) => r.status === 'success' && r.qcStatus === 'failed').length,
+    [results]
+  );
+
+  const qcFailedExcludedCount = useMemo(
+    () =>
+      results.filter(
+        (r) => r.status === 'success' && r.qcStatus === 'failed' && Boolean(r.excluded)
+      ).length,
+    [results]
+  );
+
   const handleDownloadSingleImage = useCallback(async (item: TranslationResultItem) => {
     if (!item.outputUrl) return;
     const targetFormat = inferImageFormatFromSource(item.sourceDataUri, item.sourceImageName);
@@ -324,10 +307,12 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
     await triggerFileDownload(converted.dataUri, `${buildExportFileBase(item)}.${converted.ext}`);
   }, []);
 
-  const handleDownloadAllZip = async (groupMode: 'language' | 'source') => {
+  const handleDownloadAllZip = async (groupMode: 'language' | 'source' | 'flat') => {
     if (exportableResults.length === 0 || zipping) return;
     setZipMenuOpen(false);
     setZipping(true);
+    // 单图模式固定使用一层目录（压缩包根目录直接放图片），不再按语种/原图分组。
+    const flatLayout = groupMode === 'flat' || !isManyToOne;
     try {
       const zip = new JSZip();
       const usedPaths = new Map<string, number>();
@@ -359,18 +344,22 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
             ? sourceFolderById.get(item.sourceImageId) || 'image'
             : item.language.code;
         let filename = `${baseName}.${ext}`;
-        let entryPath = `${folderName}/${filename}`;
+        let entryPath = flatLayout ? filename : `${folderName}/${filename}`;
         const dupCount = usedPaths.get(entryPath) || 0;
         usedPaths.set(entryPath, dupCount + 1);
         if (dupCount > 0) {
           filename = `${baseName}_${dupCount + 1}.${ext}`;
-          entryPath = `${folderName}/${filename}`;
+          entryPath = flatLayout ? filename : `${folderName}/${filename}`;
         }
         zip.file(entryPath, blob);
       }
       const content = await zip.generateAsync({ type: 'blob' });
       const blobUrl = URL.createObjectURL(content);
-      const zipPrefix = groupMode === 'source' ? 'translated-by-source' : 'translated-by-lang';
+      const zipPrefix = flatLayout
+        ? 'translated'
+        : groupMode === 'source'
+          ? 'translated-by-source'
+          : 'translated-by-lang';
       triggerFileDownload(blobUrl, `${zipPrefix}-${Date.now()}.zip`);
       setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
     } finally {
@@ -430,7 +419,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
             className="studio-brand-tile group w-[78px] h-[78px] rounded-[24px] p-3.5 mb-5 cursor-pointer transition-transform duration-200 hover:-translate-y-0.5 hover:scale-[1.025] active:scale-[0.98]"
           >
             <img
-              src="/brand-icon.png"
+              src="/brand-icon.svg"
               alt="Image Translate"
               className="w-full h-full object-contain transition-transform duration-300 group-hover:rotate-[-4deg]"
             />
@@ -807,21 +796,6 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                 {(item.durationMs / 1000).toFixed(1)}s
               </span>
             )}
-            {item.status === 'success' && !isExcluded && (
-              <button
-                type="button"
-                disabled={isGenerating}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onToggleExcludeItem(item);
-                }}
-                title="排除此卡片，不纳入打包下载"
-                aria-label="排除导出"
-                className="ml-0.5 h-6 w-6 rounded-md font-sans text-[11px] font-medium inline-flex items-center justify-center gap-1 transition-colors cursor-pointer text-[#8DA7A4] hover:text-[#142B2B] hover:bg-[#E8F2F0] disabled:opacity-40 disabled:cursor-not-allowed"
-              >
-                <EyeOff className="w-3.5 h-3.5" />
-              </button>
-            )}
           </div>
         </div>
 
@@ -996,7 +970,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                       disabled={isGenerating}
                       onClick={(e) => {
                         e.stopPropagation();
-                        onToggleExcludeItem(item);
+                        onRestoreExcludedItem(item);
                       }}
                       title="恢复导出，重新纳入打包下载"
                       className="mt-1 px-3.5 py-1.5 rounded-lg bg-[#078463] hover:bg-[#056F53] disabled:opacity-40 text-white text-[11.5px] font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:cursor-not-allowed"
@@ -1236,20 +1210,45 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                 <span>后台质检中 ({qcPendingCount})</span>
               </span>
             )}
+            {qcFailedCount > 0 && (
+              <span
+                title={
+                  qcFailedExcludedCount > 0
+                    ? `${qcFailedCount} 张质检未通过：${qcFailedExcludedCount} 张已自动排除导出${
+                        qcFailedCount - qcFailedExcludedCount > 0
+                          ? `，${qcFailedCount - qcFailedExcludedCount} 张已恢复导出`
+                          : ''
+                      }。可在卡片上点击「恢复导出」。`
+                    : `${qcFailedCount} 张质检未通过，均已恢复导出。`
+                }
+                className="h-8 px-2.5 rounded-lg border border-rose-200 bg-rose-50 text-rose-700 text-[11.5px] font-medium flex items-center gap-1.5 whitespace-nowrap"
+              >
+                <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+                <span>质检未通过 {qcFailedCount} 张</span>
+              </span>
+            )}
             <div className="relative inline-flex items-center">
               <button
                 type="button"
                 disabled={exportableResults.length === 0 || zipping}
                 onClick={(e) => {
                   e.stopPropagation();
+                  if (!isManyToOne) {
+                    void handleDownloadAllZip('flat');
+                    return;
+                  }
                   setZipMenuOpen((v) => !v);
                 }}
-                aria-expanded={zipMenuOpen}
-                aria-haspopup="menu"
+                aria-expanded={isManyToOne ? zipMenuOpen : undefined}
+                aria-haspopup={isManyToOne ? 'menu' : undefined}
                 title={
-                  excludedCount > 0
-                    ? `将打包 ${exportableResults.length} 张，已自动跳过 ${excludedCount} 张被排除的卡片`
-                    : '选择目录分类方式后打包下载'
+                  !isManyToOne
+                    ? excludedCount > 0
+                      ? `单图模式：将打包 ${exportableResults.length} 张到同一目录，已跳过 ${excludedCount} 张被排除的卡片`
+                      : '单图模式：打包下载全部结果（不分子目录）'
+                    : excludedCount > 0
+                      ? `将打包 ${exportableResults.length} 张，已自动跳过 ${excludedCount} 张被排除的卡片`
+                      : '选择目录分类方式后打包下载'
                 }
                 className="h-8 px-3 rounded-lg bg-[#078463] hover:bg-[#056F53] disabled:opacity-40 text-white text-[12.5px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
               >
@@ -1259,14 +1258,16 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                   <Archive className="w-3.5 h-3.5" />
                 )}
                 <span>打包下载 ({exportableResults.length})</span>
-                <ChevronDown
-                  className={`w-3.5 h-3.5 opacity-85 transition-transform duration-150 ${
-                    zipMenuOpen ? 'rotate-180' : ''
-                  }`}
-                />
+                {isManyToOne && (
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 opacity-85 transition-transform duration-150 ${
+                      zipMenuOpen ? 'rotate-180' : ''
+                    }`}
+                  />
+                )}
               </button>
 
-              {zipMenuOpen && (
+              {isManyToOne && zipMenuOpen && (
                 <div
                   role="menu"
                   onClick={(e) => e.stopPropagation()}
@@ -1314,47 +1315,6 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
           </div>
         </div>
 
-        {/* QC / export-status filter: view only, does not change ZIP contents */}
-        <div className="px-4 py-1.5 border-t border-[#EDF5F2] bg-[#FAFDFC]/80 flex flex-wrap items-center gap-1.5">
-          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#657E7C] shrink-0 pr-1">
-            <ShieldCheck className="w-3.5 h-3.5 text-[#078463]" />
-            质检
-          </span>
-          {QC_FILTER_OPTIONS.map((opt) => {
-            const active = selectedQcFilter === opt.key;
-            const count = qcFilterCounts[opt.key];
-            return (
-              <button
-                key={opt.key}
-                type="button"
-                aria-pressed={active}
-                onClick={() => setSelectedQcFilter(opt.key)}
-                title="按 AI 质检状态筛选卡片（筛选仅影响查看，不改变打包内容）"
-                className={`px-2.5 py-1 rounded-lg text-[11.5px] font-medium transition-colors shrink-0 cursor-pointer inline-flex items-center gap-1 ${
-                  active
-                    ? opt.key === 'failed'
-                      ? 'bg-rose-600 text-white shadow-[0_4px_12px_-7px_rgba(225,29,72,0.5)]'
-                      : 'bg-[#078463] text-white shadow-[0_4px_12px_-7px_rgba(7,132,99,0.55)]'
-                    : 'bg-[#F1F6F5] text-[#3F605C] hover:text-[#078463] hover:bg-emerald-50'
-                }`}
-              >
-                <span>{opt.label}</span>
-                <span
-                  className={`font-mono text-[10.5px] tabular-nums ${
-                    active ? 'text-white/80' : 'text-[#7D9691]'
-                  }`}
-                >
-                  {count}
-                </span>
-              </button>
-            );
-          })}
-          {excludedCount > 0 && (
-            <span className="ml-auto text-[10.5px] text-[#657E7C] whitespace-nowrap">
-              打包下载已排除 <strong className="text-rose-600 font-semibold">{excludedCount}</strong> 张
-            </span>
-          )}
-        </div>
       </div>
 
       {/* Results Grid (grouped by source image when viewing all sources & all languages in multi-image mode) */}
@@ -1446,7 +1406,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                   <button
                     type="button"
                     disabled={isGenerating}
-                    onClick={() => onToggleExcludeItem(lightboxItem)}
+                    onClick={() => onRestoreExcludedItem(lightboxItem)}
                     title="恢复导出，重新纳入打包下载"
                     className="px-3 py-1.5 rounded-lg bg-[#078463] hover:bg-[#056F53] disabled:opacity-40 text-white text-[12px] font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
                   >

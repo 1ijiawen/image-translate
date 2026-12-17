@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import { X } from 'lucide-react';
 import type {
   CardEditConfig,
+  ExtractedTextItem,
   HistoryTask,
   ImageTextExtraction,
   LanguageItem,
@@ -12,6 +13,7 @@ import type {
   RemoteModelsResponse,
   ResolutionTier,
   ServerConfig,
+  SharedTitleStyle,
   TranslationMode,
   TranslationResultItem,
   UploadedImage,
@@ -33,6 +35,7 @@ import {
   saveHistoryTaskMeta,
   saveHistoryResultAndMeta,
   deleteHistoryTask,
+  deleteHistoryTasks,
   clearAllHistoryTasks,
   getBrowserStorageEstimate,
   type BrowserStorageEstimate,
@@ -46,6 +49,12 @@ import {
   measureImageDataUri,
   type SizeFitMode,
 } from './utils/imageResize';
+import {
+  planTitleOverlays,
+  renderTitleOverlayOnImage,
+  type TitleLayoutEntry,
+  type TitleOverlayPlan,
+} from './utils/titleOverlay';
 import {
   loadLanguagePresets,
   saveLanguagePresets,
@@ -248,8 +257,11 @@ export function App() {
   const [matchSourceSize, setMatchSourceSize] = useState<boolean>(true);
   const [sizeFitMode, setSizeFitMode] = useState<SizeFitMode>('contain-stretch');
   const [customPrompt, setCustomPrompt] = useState<string>('');
-  const [reviewCopyBeforeRender, setReviewCopyBeforeRender] = useState<boolean>(false);
+  const [reviewCopyBeforeRender, setReviewCopyBeforeRender] = useState<boolean>(true);
   const [autoQcAfterRender, setAutoQcAfterRender] = useState<boolean>(true);
+  // Multi-image mode: render the translated headline with a deterministic, shared typography
+  // overlay so every image of the same target language uses the same font / size / layout.
+  const [programmaticTitle, setProgrammaticTitle] = useState<boolean>(true);
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
   const [cardEditConfig, setCardEditConfig] = useState<CardEditConfig | null>(null);
   const [copyReviewDialog, setCopyReviewDialog] = useState<{
@@ -258,13 +270,14 @@ export function App() {
       plans: Map<string, LockedTranslationPlan> | null;
       draft: CopyReviewDraft;
     }) => void;
-    onRetranslateLang: (lang: LanguageItem) => Promise<Record<string, string> | null>;
+    onRetranslateItem: (
+      lang: LanguageItem,
+      itemKey: string
+    ) => Promise<Record<string, string> | null>;
   } | null>(null);
   const extractionCacheRef = useRef<Map<string, ImageTextExtraction>>(new Map());
   /** Cached translations per `${visionModel}::${keepKey}::${customPrompt}::${langCode}` */
   const translationCacheRef = useRef<Map<string, Record<string, string>>>(new Map());
-  /** Cached keep-original flags per `${keepKey}::${sourceId}::${itemId}` */
-  const keepFlagsCacheRef = useRef<Map<string, boolean>>(new Map());
   /** Incremented whenever workspace resets or switches history task so background QC never leaks across views */
   const workspaceEpochRef = useRef<number>(0);
   /** In-memory server sourceRef cache so multi-language batches only upload each source image once */
@@ -693,27 +706,37 @@ export function App() {
     commitResults([]);
   }, [isGenerating, commitResults]);
 
-  // Global clipboard paste (single image)
+  // Global clipboard paste: load one image or a whole batch of images from the clipboard.
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
       const activeTag = (document.activeElement?.tagName || '').toLowerCase();
       if (activeTag === 'input' || activeTag === 'textarea') return;
       const items = e.clipboardData?.items;
-      if (!items) return;
-      for (const item of items) {
-        if (item.type.startsWith('image/')) {
+      const pastedFiles: File[] = [];
+      if (items) {
+        for (const item of items) {
+          if (item.kind !== 'file') continue;
+          if (!item.type.startsWith('image/')) continue;
           const f = item.getAsFile();
-          if (f) {
-            e.preventDefault();
-            handleSelectFiles([f], mode === 'many-to-one' && sourceImages.length > 0 && results.length === 0 ? 'append' : 'auto');
-            return;
-          }
+          if (f) pastedFiles.push(f);
         }
       }
+      // Some browsers only expose clipboard images through clipboardData.files.
+      if (pastedFiles.length === 0 && e.clipboardData?.files?.length) {
+        for (const f of Array.from(e.clipboardData.files)) {
+          if (f.type.startsWith('image/') || isSupportedImageFile(f)) pastedFiles.push(f);
+        }
+      }
+      if (pastedFiles.length === 0) return;
+      e.preventDefault();
+      // 已有源图且尚未开始生成时，把新粘贴的图片追加到多图队列（单张/多张均适用）。
+      // 已有生成结果或空工作区时按常规策略处理：1 张进单图模式，≥2 张进多图模式。
+      const canAppend = sourceImages.length > 0 && results.length === 0;
+      handleSelectFiles(pastedFiles, canAppend ? 'append' : 'auto');
     };
     window.addEventListener('paste', onPaste);
     return () => window.removeEventListener('paste', onPaste);
-  }, [handleSelectFiles, mode, sourceImages.length, results.length]);
+  }, [handleSelectFiles, sourceImages.length, results.length]);
 
   const handleToggleLanguage = useCallback((code: string) => {
     setSelectedLangCodes((prev) => {
@@ -803,6 +826,16 @@ export function App() {
     const visionList = remoteModels?.ok ? remoteModels.visionModels || [] : [];
     return pickPreferredVisionModel(visionList, remoteModels?.probed)?.id || '';
   }, [settings.visionModel, serverConfig, remoteModels]);
+
+  // The deterministic headline overlay is conditionally shown; when its conditions become
+  // true again, turn it on automatically. Manual opt-out is respected while conditions hold.
+  const overlayConditionsVisible =
+    (cardEditConfig?.reviewCopyBeforeRender ?? reviewCopyBeforeRender) &&
+    mode === 'many-to-one' &&
+    sourceImages.length > 1;
+  useEffect(() => {
+    if (overlayConditionsVisible) setProgrammaticTitle(true);
+  }, [overlayConditionsVisible]);
 
   // Dynamically determine supported resolutions for the currently selected model
   const supportedResolutions = useMemo<ResolutionTier[]>(() => {
@@ -1016,7 +1049,8 @@ export function App() {
       ).join('；');
 
       const fetchTranslationsForLanguages = async (
-        langsToFetch: LanguageItem[]
+        langsToFetch: LanguageItem[],
+        itemsToFetch = textItemsToTranslate
       ): Promise<Record<string, Record<string, string>>> => {
         const trRes = await fetch('/api/translate-texts', {
           method: 'POST',
@@ -1025,7 +1059,7 @@ export function App() {
             apiKey: settings.apiKey,
             baseUrl: settings.baseUrl,
             visionModel: effectiveVisionModel,
-            items: textItemsToTranslate,
+            items: itemsToFetch,
             targetLanguages: langsToFetch,
             customPrompt: effectiveCustomPrompt,
             appContext: mergedAppContext,
@@ -1070,19 +1104,6 @@ export function App() {
         }
       }
 
-      // Restore any previously edited keep-original overrides
-      const initialKeepFlags: Record<string, boolean> = {};
-      for (const src of sourceList) {
-        const ext = extractionsBySource[src.id];
-        for (const item of ext?.textItems || []) {
-          const itemKey = `${src.id}::${item.id}`;
-          const cachedFlag = keepFlagsCacheRef.current.get(itemKey);
-          if (cachedFlag !== undefined) {
-            initialKeepFlags[itemKey] = cachedFlag;
-          }
-        }
-      }
-
       const saveReviewDraftToCache = (draft: CopyReviewDraft) => {
         for (const lang of languageList) {
           const editedMap = draft.translationsByLang[lang.code];
@@ -1091,9 +1112,6 @@ export function App() {
             const prevCached = translationCacheRef.current.get(langCacheKey) || {};
             translationCacheRef.current.set(langCacheKey, { ...prevCached, ...editedMap });
           }
-        }
-        for (const [itemKey, flag] of Object.entries(draft.keepFlags)) {
-          keepFlagsCacheRef.current.set(itemKey, Boolean(flag));
         }
       };
 
@@ -1114,21 +1132,42 @@ export function App() {
               languages: languageList,
               extractionsBySource,
               translationsByLang,
-              initialKeepFlags,
             },
             resolve,
-            onRetranslateLang: async (lang: LanguageItem) => {
+            onRetranslateItem: async (lang: LanguageItem, itemKey: string) => {
               try {
-                const fresh = await fetchTranslationsForLanguages([lang]);
+                // 只挑出当前这一行文案重译：包括 VLM 原本标为保留原文的行（用户可能想改写它）。
+                let sourceItem: ExtractedTextItem | undefined;
+                for (const src of sourceList) {
+                  const found = (extractionsBySource[src.id]?.textItems || []).find(
+                    (it) => `${src.id}::${it.id}` === itemKey
+                  );
+                  if (found) {
+                    sourceItem = found;
+                    break;
+                  }
+                }
+                if (!sourceItem) throw new Error('未找到要重译的这一行文案');
+                const fresh = await fetchTranslationsForLanguages([lang], [
+                  {
+                    id: itemKey,
+                    role: sourceItem.role,
+                    text: sourceItem.text,
+                    lines: sourceItem.lines,
+                    hint: sourceItem.reason,
+                  },
+                ]);
                 const freshMap = fresh[lang.code] || {};
+                const translated = String(freshMap[itemKey] || '').trim();
+                if (!translated) throw new Error('模型未返回这一行的译文');
                 const langCacheKey = `${trContextKey}::${lang.code}`;
                 const prevCached = translationCacheRef.current.get(langCacheKey) || {};
-                const updatedMap = { ...prevCached, ...freshMap };
+                const updatedMap = { ...prevCached, [itemKey]: translated };
                 translationCacheRef.current.set(langCacheKey, updatedMap);
-                return freshMap;
+                return { [itemKey]: translated };
               } catch (err) {
                 showToast(
-                  err instanceof Error ? err.message : `重新翻译 ${lang.name} 失败`,
+                  err instanceof Error ? err.message : `重新翻译这一行（${lang.name}）失败`,
                   'error'
                 );
                 return null;
@@ -1151,24 +1190,22 @@ export function App() {
 
           for (const item of items) {
             const itemKey = `${src.id}::${item.id}`;
-            const isKeep =
-              itemKey in initialKeepFlags ? initialKeepFlags[itemKey] : Boolean(item.keepOriginal);
-            if (isKeep) {
-              keepOriginalTerms.push(item.text);
+            const target = String(langMap[itemKey] || '').trim();
+            if (target && target !== item.text) {
+              translations.push({
+                source: item.text,
+                target,
+                role: item.role,
+                ...(item.reason && (item.role === 'headline' || item.role === 'subtitle')
+                  ? { styleNote: item.reason }
+                  : {}),
+                ...(item.bbox ? { bbox: item.bbox } : {}),
+                ...(item.textColor ? { textColor: item.textColor } : {}),
+                ...(item.textAlign ? { textAlign: item.textAlign } : {}),
+                ...(typeof item.decorated === 'boolean' ? { decorated: item.decorated } : {}),
+              });
             } else {
-              const target = String(langMap[itemKey] || '').trim();
-              if (target && target !== item.text) {
-                translations.push({
-                  source: item.text,
-                  target,
-                  role: item.role,
-                  ...(item.reason && (item.role === 'headline' || item.role === 'subtitle')
-                    ? { styleNote: item.reason }
-                    : {}),
-                });
-              } else {
-                keepOriginalTerms.push(item.text);
-              }
+              keepOriginalTerms.push(item.text);
             }
           }
 
@@ -1194,6 +1231,84 @@ export function App() {
     ]
   );
 
+  /** Topmost translatable `headline` pair that carries a VLM bounding box. */
+  const pickPrimaryHeadlinePair = useCallback((plan?: LockedTranslationPlan | null) => {
+    const candidates = (plan?.translations || []).filter(
+      (p) => p.role === 'headline' && p.bbox && p.source && p.target
+    );
+    candidates.sort(
+      (a, b) => (a.bbox![1] - b.bbox![1]) || (a.bbox![0] - b.bbox![0])
+    );
+    return candidates[0];
+  }, []);
+
+  const buildTitleLayoutEntry = useCallback(
+    (item: TranslationResultItem, plan?: LockedTranslationPlan | null): TitleLayoutEntry | null => {
+      const pair = pickPrimaryHeadlinePair(plan);
+      if (!pair || !pair.bbox) return null;
+      // 彩色胶囊、描边、渐变、阴影、内嵌图标等复杂标题样式暂不支持用纯文字 Canvas 复刻；
+      // 遇到这类标题直接回退 Seedream 重绘，避免把原设计风格抹平。
+      if (pair.decorated === true) return null;
+      if (
+        pair.decorated === undefined &&
+        /(胶囊|底色块|描边|渐变|阴影|内嵌图标)/.test(pair.styleNote || '')
+      ) {
+        return null;
+      }
+      const uploaded = sourceImages.find((s) => s.id === item.sourceImageId);
+      const width = item.sourceWidth || uploaded?.width || 0;
+      const height = item.sourceHeight || uploaded?.height || 0;
+      if (width <= 0 || height <= 0) return null;
+      return {
+        key: item.id,
+        languageCode: item.language.code,
+        width,
+        height,
+        bbox: pair.bbox,
+        sourceText: pair.source,
+        targetText: pair.target,
+        ...(pair.textColor ? { textColor: pair.textColor } : {}),
+        ...(pair.textAlign ? { textAlign: pair.textAlign } : {}),
+        ...(item.sourceDataUri ? { sourceDataUri: item.sourceDataUri } : {}),
+      };
+    },
+    [pickPrimaryHeadlinePair, sourceImages]
+  );
+
+  /**
+   * Build the deterministic overlay plans for a batch. All images of one target language
+   * share a single computed typography token; existing cards reuse their stored token so retries
+   * and single-card edits never drift from the rest of the set.
+   */
+  const planTitleOverlaysForItems = useCallback(
+    async (
+      items: TranslationResultItem[],
+      getPlan: (item: TranslationResultItem) => LockedTranslationPlan | undefined
+    ): Promise<Map<string, TitleOverlayPlan>> => {
+      const entries: TitleLayoutEntry[] = [];
+      for (const it of items) {
+        const entry = buildTitleLayoutEntry(it, getPlan(it));
+        if (entry) entries.push(entry);
+      }
+      if (entries.length === 0) return new Map<string, TitleOverlayPlan>();
+      const preferredStyles: Record<string, SharedTitleStyle> = {};
+      for (const it of items) {
+        if (it.titleStyle && !preferredStyles[it.language.code]) {
+          preferredStyles[it.language.code] = it.titleStyle;
+        }
+      }
+      // Reuse a style from existing same-language cards too, so adding another batch or retrying
+      // a single image does not introduce a second font size for the same language.
+      for (const r of resultsRef.current) {
+        if (r.titleStyle && !preferredStyles[r.language.code]) {
+          preferredStyles[r.language.code] = r.titleStyle;
+        }
+      }
+      return planTitleOverlays(entries, { preferredStyles });
+    },
+    [buildTitleLayoutEntry]
+  );
+
   const translateSingleItem = useCallback(
     async (
       item: TranslationResultItem,
@@ -1204,6 +1319,8 @@ export function App() {
         matchSourceSizeOverride?: boolean;
         sizeFitModeOverride?: SizeFitMode;
         markQcPending?: boolean;
+        /** Deterministic headline overlay to draw after Seedream returns the cleaned image. */
+        titleOverlayPlan?: TitleOverlayPlan;
       }
     ): Promise<TranslationResultItem> => {
       const startedAt = Date.now();
@@ -1253,6 +1370,8 @@ export function App() {
       const targetHeight = item.sourceHeight || activeSourceImage?.height || 0;
       const hasLockedPlan = Boolean(lockedPlan && lockedPlan.translations.length > 0);
       const multiImageMode = mode === 'many-to-one' && sourceImages.length > 1;
+      const titleOverlayPlan = options?.titleOverlayPlan;
+      const programmaticHeadlineSources = titleOverlayPlan ? [titleOverlayPlan.sourceText] : [];
 
       try {
         const sourceCacheKey = getSourceCacheKey(item.sourceImageId, item.sourceDataUri);
@@ -1275,6 +1394,9 @@ export function App() {
               customPrompt: effectiveCustomPrompt,
               lockedPlan: hasLockedPlan ? lockedPlan : null,
               multiImageMode,
+              ...(programmaticHeadlineSources.length > 0
+                ? { programmaticHeadlineSources }
+                : {}),
             }),
           });
           const p = await r.json().catch(() => ({}));
@@ -1345,6 +1467,24 @@ export function App() {
           }
         }
 
+        // Deterministic headline overlay: the same font file / size / layout token is shared by
+        // every image of this language, regardless of how Seedream rendered the rest.
+        let titleOverlayApplied = false;
+        if (titleOverlayPlan) {
+          try {
+            finalOutputUrl = await renderTitleOverlayOnImage(
+              finalOutputUrl,
+              titleOverlayPlan,
+              targetFormat
+            );
+            titleOverlayApplied = true;
+          } catch (overlayErr) {
+            const overlayMsg =
+              overlayErr instanceof Error ? overlayErr.message : '未知错误';
+            throw new Error(`统一标题叠加失败：${overlayMsg}`);
+          }
+        }
+
         const updated: TranslationResultItem = {
           ...item,
           resolution: resolvedTier,
@@ -1365,6 +1505,8 @@ export function App() {
           qcIssues: undefined,
           qcModel: undefined,
           qcDurationMs: undefined,
+          titleStyle: titleOverlayApplied ? titleOverlayPlan?.style : undefined,
+          titleOverlayApplied,
         };
         commitResults((prev) => prev.map((r) => (r.id === item.id ? updated : r)));
         return updated;
@@ -1400,6 +1542,7 @@ export function App() {
           resolution: resolvedTier,
           status: 'error',
           error: msg,
+          titleStyle: options?.titleOverlayPlan?.style ?? item.titleStyle,
         };
         commitResults((prev) => prev.map((r) => (r.id === item.id ? failed : r)));
         return failed;
@@ -1592,6 +1735,8 @@ export function App() {
           qcIssues: s.qcIssues,
           qcModel: s.qcModel,
           qcDurationMs: s.qcDurationMs,
+          titleStyle: s.titleStyle,
+          titleOverlayApplied: s.titleOverlayApplied,
         })),
       };
     },
@@ -1719,6 +1864,12 @@ export function App() {
       setIsGenerating(true);
       let completedCount = 0;
       setProgressText(`${progressVerb} 0/${itemsToRun.length}`);
+      const shouldUseProgrammaticTitles =
+        programmaticTitle &&
+        reviewCopyBeforeRender &&
+        effectiveMode === 'many-to-one' &&
+        targetSources.length > 1 &&
+        Boolean(effectiveVisionModel);
 
       // Pre-upload source images once in parallel when reused across >= 2 items
       const sourceUsageCount = new Map<string, number>();
@@ -1740,6 +1891,10 @@ export function App() {
 
       let lockedPlans: Map<string, LockedTranslationPlan> | null = null;
       const lockedPlansByItemId = new Map<string, LockedTranslationPlan>();
+      const resolveLockedPlanForItem = (it: TranslationResultItem) =>
+        useItemSnapshot
+          ? lockedPlansByItemId.get(it.id)
+          : lockedPlans?.get(`${it.sourceImageId}::${it.language.code}`);
       try {
         if (reviewCopyBeforeRender) {
           if (useItemSnapshot) {
@@ -1790,6 +1945,23 @@ export function App() {
         setProgressText('');
         showToast(errMsg, 'error');
         return failedBatch;
+      }
+
+      // Compute the deterministic, per-language shared title typography before rendering.
+      // If fonts / geometry are unavailable the affected cards silently stay on the normal
+      // Seedream title path (no regression).
+      const titleOverlayByItemId = new Map<string, TitleOverlayPlan>();
+      if (shouldUseProgrammaticTitles) {
+        try {
+          setProgressText(`正在排布统一标题 0/${itemsToRun.length}`);
+          const planned = await planTitleOverlaysForItems(itemsToRun, resolveLockedPlanForItem);
+          for (const [key, plan] of planned) titleOverlayByItemId.set(key, plan);
+        } catch (overlayErr) {
+          console.warn(
+            '[titleOverlay] 标题统一排版预计算失败，回退到提示词驱动标题',
+            overlayErr
+          );
+        }
       }
 
       // Persist initial queued project snapshot (and source blobs once) only after copy review is confirmed,
@@ -1877,24 +2049,26 @@ export function App() {
         while (nextIndex < itemsToRun.length) {
           const currentIdx = nextIndex++;
           const item = itemsToRun[currentIdx];
-          const plan =
-            (useItemSnapshot ? lockedPlansByItemId.get(item.id) : undefined) ||
-            lockedPlans?.get(`${item.sourceImageId}::${item.language.code}`);
+          const plan = resolveLockedPlanForItem(item);
           const promptOverride = useItemSnapshot ? (item.customPrompt ?? '') : undefined;
+          const titleOverlayPlan = titleOverlayByItemId.get(item.id);
           const done = await translateSingleItem(
             item,
             undefined,
             plan,
-            useItemSnapshot
-              ? {
-                  customPromptOverride: promptOverride,
-                  matchSourceSizeOverride: item.matchSourceSize ?? true,
-                  sizeFitModeOverride: item.sizeFitMode ?? 'contain-stretch',
-                  markQcPending: shouldRunQc,
-                }
-              : shouldRunQc
-                ? { markQcPending: true }
-                : undefined
+            {
+              ...(useItemSnapshot
+                ? {
+                    customPromptOverride: promptOverride,
+                    matchSourceSizeOverride: item.matchSourceSize ?? true,
+                    sizeFitModeOverride: item.sizeFitMode ?? 'contain-stretch',
+                    markQcPending: shouldRunQc,
+                  }
+                : shouldRunQc
+                  ? { markQcPending: true }
+                  : {}),
+              ...(titleOverlayPlan ? { titleOverlayPlan } : {}),
+            }
           );
           finishedItems[currentIdx] = done;
           taskSnapshotForBgQc = taskSnapshotForBgQc.map((r) => (r.id === done.id ? done : r));
@@ -1935,8 +2109,10 @@ export function App() {
       settings.concurrency,
       autoQcAfterRender,
       reviewCopyBeforeRender,
+      programmaticTitle,
       effectiveVisionModel,
       prepareSmartLockedPlans,
+      planTitleOverlaysForItems,
       translateSingleItem,
       inspectSingleItem,
       persistTaskSnapshot,
@@ -2192,7 +2368,21 @@ export function App() {
           return;
         }
       }
-
+      const overlayEnabledForRetry =
+        programmaticTitle &&
+        reviewCopyBeforeRender &&
+        mode === 'many-to-one' &&
+        sourceImages.length > 1 &&
+        Boolean(effectiveVisionModel);
+      let titleOverlayPlan: TitleOverlayPlan | undefined;
+      if (overlayEnabledForRetry && plan) {
+        try {
+          const overlayMap = await planTitleOverlaysForItems([item], () => plan);
+          titleOverlayPlan = overlayMap.get(item.id);
+        } catch (overlayErr) {
+          console.warn('[titleOverlay] 重试时标题排版预计算失败，回退到提示词驱动标题', overlayErr);
+        }
+      }
       setProgressText(wasError ? '正在重试 0/1' : '正在重绘 0/1');
       const shouldRunQc = autoQcAfterRender && Boolean(effectiveVisionModel);
       const done = await translateSingleItem(item, targetModel, plan, {
@@ -2200,6 +2390,7 @@ export function App() {
         matchSourceSizeOverride: itemMatchSourceSize,
         sizeFitModeOverride: itemSizeFitMode,
         markQcPending: shouldRunQc,
+        ...(titleOverlayPlan ? { titleOverlayPlan } : {}),
       });
       if (sourceImages.length > 0) {
         const taskId = activeTaskId || `task_${Date.now()}`;
@@ -2273,7 +2464,6 @@ export function App() {
       setShowSettings(true);
       return;
     }
-
     const item = selectedCard;
     const itemToRun: TranslationResultItem = {
       ...item,
@@ -2318,7 +2508,24 @@ export function App() {
           return;
         }
       }
-
+      const overlayEnabledForRegen =
+        programmaticTitle &&
+        cardEditConfig.reviewCopyBeforeRender &&
+        mode === 'many-to-one' &&
+        sourceImages.length > 1 &&
+        Boolean(effectiveVisionModel);
+      let titleOverlayPlan: TitleOverlayPlan | undefined;
+      if (overlayEnabledForRegen && plan) {
+        try {
+          const overlayMap = await planTitleOverlaysForItems(
+            [itemToRun],
+            () => plan
+          );
+          titleOverlayPlan = overlayMap.get(itemToRun.id);
+        } catch (overlayErr) {
+          console.warn('[titleOverlay] 重绘时标题排版预计算失败，回退到提示词驱动标题', overlayErr);
+        }
+      }
       setProgressText('正在重绘 0/1');
       const shouldRunQc = cardEditConfig.autoQcAfterRender && Boolean(effectiveVisionModel);
       const done = await translateSingleItem(itemToRun, targetModel, plan, {
@@ -2326,6 +2533,7 @@ export function App() {
         matchSourceSizeOverride: cardEditConfig.matchSourceSize,
         sizeFitModeOverride: cardEditConfig.sizeFitMode,
         markQcPending: shouldRunQc,
+        ...(titleOverlayPlan ? { titleOverlayPlan } : {}),
       });
 
       if (sourceImages.length > 0) {
@@ -2548,6 +2756,17 @@ export function App() {
     }
   };
 
+  const handleDeleteHistoryBatch = async (ids: string[]) => {
+    if (isGenerating || ids.length === 0) return;
+    const uniqueIds = Array.from(new Set(ids));
+    const items = await deleteHistoryTasks(uniqueIds);
+    setHistoryItems(items);
+    refreshStorageEstimate();
+    if (activeTaskId && uniqueIds.includes(activeTaskId)) {
+      resetWorkspace();
+    }
+  };
+
   const handleClearHistory = async () => {
     if (isGenerating) return;
     const items = await clearAllHistoryTasks();
@@ -2558,18 +2777,17 @@ export function App() {
     }
   };
 
-  /** Manually exclude a card from downloads, or explicitly restore it (including QC-failed cards). */
-  const handleToggleExcludeItem = useCallback(
+  /** Only used for「恢复导出」: put an excluded card back into downloads. Manual re-exclusion is not supported. */
+  const handleRestoreExcludedItem = useCallback(
     async (item: TranslationResultItem) => {
-      if (isGenerating || item.status !== 'success') return;
-      const nextExcluded = !item.excluded;
+      if (isGenerating || item.status !== 'success' || !item.excluded) return;
       const updatedAll = commitResults((prev) =>
         prev.map((r) =>
           r.id === item.id
             ? {
                 ...r,
-                excluded: nextExcluded,
-                qcRestoredForExport: !nextExcluded && r.qcStatus === 'failed',
+                excluded: false,
+                qcRestoredForExport: r.qcStatus === 'failed',
               }
             : r
         )
@@ -2623,9 +2841,10 @@ export function App() {
             storageEstimate={storageEstimate}
             isGenerating={isGenerating}
             progressText={progressText}
-            onSelectTask={handleRestoreHistoryTask}
-            onDeleteTask={handleDeleteHistory}
-            onClearAll={handleClearHistory}
+  onSelectTask={handleRestoreHistoryTask}
+  onDeleteTask={handleDeleteHistory}
+  onDeleteTasks={handleDeleteHistoryBatch}
+  onClearAll={handleClearHistory}
           />
         )}
 
@@ -2641,7 +2860,7 @@ export function App() {
           onSelectCard={handleSelectCard}
           onRetryItem={handleRetryItem}
           onRetryFailed={handleRetryFailed}
-          onToggleExcludeItem={handleToggleExcludeItem}
+          onRestoreExcludedItem={handleRestoreExcludedItem}
           onRemoveSourceImage={handleRemoveSourceImage}
           onTriggerUpload={() => fileInputRef.current?.click()}
           onOpenSettings={() => setShowSettings(true)}
@@ -2713,6 +2932,8 @@ export function App() {
           onReviewCopyBeforeRenderChange={setReviewCopyBeforeRender}
           autoQcAfterRender={autoQcAfterRender}
           onAutoQcAfterRenderChange={setAutoQcAfterRender}
+          programmaticTitle={programmaticTitle}
+          onProgrammaticTitleChange={setProgrammaticTitle}
           matchSourceSize={matchSourceSize}
           onMatchSourceSizeChange={setMatchSourceSize}
           sizeFitMode={sizeFitMode}
@@ -2761,10 +2982,12 @@ export function App() {
       <HistoryDrawer
         open={showHistory}
         items={historyItems}
+        isGenerating={isGenerating}
         onClose={() => setShowHistory(false)}
-        onRestoreTask={handleRestoreHistoryTask}
-        onDeleteTask={handleDeleteHistory}
-        onClearAll={handleClearHistory}
+  onRestoreTask={handleRestoreHistoryTask}
+  onDeleteTask={handleDeleteHistory}
+  onDeleteTasks={handleDeleteHistoryBatch}
+  onClearAll={handleClearHistory}
       />
 
       <SourceImageLightbox
@@ -2776,9 +2999,15 @@ export function App() {
 
       <CopyReviewModal
         session={copyReviewDialog?.session || null}
+        emphasizeHeadline={
+          programmaticTitle &&
+          mode === 'many-to-one' &&
+          sourceImages.length > 1 &&
+          Boolean(effectiveVisionModel)
+        }
         onConfirm={(plans, draft) => copyReviewDialog?.resolve({ plans, draft })}
         onCancel={(draft) => copyReviewDialog?.resolve({ plans: null, draft })}
-        onRetranslateLang={copyReviewDialog?.onRetranslateLang}
+        onRetranslateItem={copyReviewDialog?.onRetranslateItem}
       />
 
       {/* Minimal Toast */}

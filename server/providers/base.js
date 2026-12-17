@@ -405,11 +405,11 @@ export function sortModelsByReleaseTime(
 
 const RTL_LANG_CODES = new Set(['ar', 'he', 'ur']);
 
-const APP_SCREENSHOT_TITLE_LAYOUT_RULE =
-  '应用截图顶部两行标题版式（最高视觉优先级）：凡顶部营销标题在原图或译文中为两行（包括主/副标题分别给出但共同构成顶部两行标题的情况），最终必须严格按 2 行展示：必须且只能有 2 行，不得合并为 1 行，也不得拆成 3 行及以上；两行文案都必须各自在标题区域内水平居中显示，做到沿标题中轴线居中、两行视觉长度均衡、左右留白对称，严禁左对齐、右对齐或偏斜；即使给定译文只有一行，也必须在自然语义断点处排成 2 行，且不得改动、遗漏或重复任何词句。';
+const MULTILINE_HEADLINE_LAYOUT_RULE =
+  '多行标题版式（最高视觉优先级）：若原标题（含主/副标题）为多行，最终必须保持与原图相同的行数，不得合并为更少行或拆成更多行；原图为居中的多行标题时，每行须在标题区域内水平居中，沿中轴左右对称、视觉长度均衡；原图为左/右对齐时保持对应的左/右对齐。即使给定译文只有一行，也必须在自然语义断点处按原行数排布，且不得改动、遗漏或重复任何词句。';
 
 const MULTI_IMAGE_TITLE_FONT_RULE =
-  '多图模式字体一致性（高优先级）：本任务为多图批量生成，同批所有应用截图的顶部两行标题必须使用同一套字体规范——字体家族、字重、字号层级、字距与字形风格完全一致，整套图应呈现统一的标题设计系统；严禁逐张更换字体，禁止不同图片之间出现明显字重或字号层级不一致。';
+  '多图模式字体一致性（高优先级）：本任务为多图批量生成，同批所有图片的同级标题（尤其主标题）必须使用同一套字体规范——字体家族、字重、字号层级、字距与字形风格完全一致，整套图应呈现统一的标题设计系统；严禁逐张更换字体，禁止不同图片之间出现明显字重或字号层级不一致。';
 
 /**
  * Fallback prompt builder for direct image-to-image visual localization
@@ -425,33 +425,28 @@ export function buildTranslationPrompt({
   const hasCustomPrompt = Boolean(trimmedCustom);
   const isRtl = RTL_LANG_CODES.has(code);
 
-  const lines = [`请将这张图片本地化为${langLabel}：`];
+  const lines = [`请把这张图片里的文案本地化为${langLabel}，并直接输出重绘后的图片。`];
 
   if (hasCustomPrompt) {
     lines.push(
       `最高优先级指令：${trimmedCustom}（若与下方常规规则冲突，以本条为准）。`
     );
   }
-
   lines.push(
     ``,
-    `一、若画面为应用商店截图（上方有主标题 + 下方有设备屏幕展示），按以下优先级执行：`,
-    `1. 【第一优先】顶部两行主标题的 UI 与排版：`,
-    `   - 仅替换上方 2 行营销大标题文字，严格延续原标题的字体风格、粗细字重与纯正字色；`,
-    `   - ${APP_SCREENSHOT_TITLE_LAYOUT_RULE}`,
-    `   - 两行文字字号与视觉份量须保持协调统一，笔画清晰饱满不畸变；译文偏长时合理调整换行位置或微调字号（不低于原大小 85%），确保完整容纳于顶部留白区、不遮挡下方设备边框。`,
-    ...(multiImageMode ? [`   - ${MULTI_IMAGE_TITLE_FONT_RULE}`] : []),
-    `2. 【第二优先】翻译文案准确性与专有名词保留：`,
-    `   - 顶部主标题必须准确传达原意，使用地道、简练、有感染力的${cleanName}母语营销表达，逐词完整渲染，严禁漏译、残留英文、错拼或重复词；`,
-    `   - 严格保留原文不翻译：所有第三方平台名称（如 Spotify、Apple Music、YouTube、YouTube Music、SoundCloud、Google、Instagram、TikTok 等）、艺人/歌手/主题专名（如全大写艺名与专有名称）、歌曲/专辑/演出作品名、网址 URL、纯数字、百分比与统计数值，${hasCustomPrompt ? '除非上方最高优先级指令另有要求，否则' : ''}必须 100% 保持原拼写与大小写不变，绝对禁止翻译或音译成${cleanName}。`,
-    `3. 【第三优先】设备屏幕内部与画面保真：`,
-    `   - 屏幕内部仅需将悬浮提示气泡、页面导航标题、主功能按钮、栏目小标题、倒计时单位与通用状态提示轻量本地化为简短地道的${cleanName}；若按钮或短语中包含平台名（如 Pre-save on Spotify、Listen on Spotify），仅翻译动作词并保留平台英文原名；`,
-    `   - 屏幕内极小次要标签保持简洁不溢出即可，未要求改动的元素保持整洁；`,
-    `   - 100% 保持设备外观、边框、图标（如播放、波形、箭头、平台徽标）、背景渐变光效与悬浮装饰卡片不变，擦除旧字处用原背景无缝填充。`,
-    ``,
-    `二、若画面不是应用截图（普通海报、Banner、产品图等基础兜底规则）：`,
-    `- 将画面中的营销与通用文字精准自然地翻译为${cleanName}，保留品牌名、平台名、专有名词、URL 与数字原文不变；`,
-    `- 延续原图字体风格、颜色与对齐方式，保持主体画面、图标与背景光影构图不变，文字清晰不溢出。`
+    `请按以下通用规则处理任意类型的图片（海报、Banner、商品图、社交媒体卡片、界面截图或其他版式）：`,
+    `一、覆盖范围与准确性：`,
+    `1. 将画面中所有正常可读、有实义的文案都翻译为地道、自然的${cleanName}：包括主标题、副标题、正文、按钮、标签、角标、日期、列表与说明等；不要预设标题的位置或行数，也不要只翻译某一块区域。`,
+    `2. 译文要完整传达原意，不漏译修饰词、不自行增删信息、不残留源语言文字；用词简洁、贴合原有视觉长度，避免译文明显变长导致溢出。`,
+    `3. 严格保留原文不翻译：品牌名、平台/产品名、人名、URL、纯数字、价格、百分比、版本号及其它专有名词。带日期的文案按${cleanName}习惯本地化；混合普通动词与品牌的短语（如 "Pre-save on Spotify"）只翻译普通词并保留品牌原名。`,
+    `二、标题与版式：`,
+    `1. 若画面有醒目的主标题/副标题：使用有个性、有冲击力且地道的${cleanName}表达，完整覆盖原意。保持原标题的行数、换行意图与原对齐方式：原图为多行则译文必须为相同行数并只在自然语义断点换行，不得合并成更少行或拆成更多行；原图为居中则保持居中，原图为左/右对齐则保持原对齐方式。不得把单个词拆到两行。`,
+    `2. 译文偏长时，可调整断行位置、字距或适度缩小字号以完整容纳在原文本区域，但不得改变词句、漏译，也不得遮挡主体或其它元素。`,
+    `3. 多图模式：同一目标语言下整套图片的同层级标题要使用相同的行数结构、相近的视觉长度与一致的字体风格、字重、字号层级，像同一套设计系统。`,
+    `三、其余文案与画面保真：`,
+    `1. 按钮、标签、导航、角标、图标说明等短文案用${cleanName}里最简短地道的常用表达，必须完整容纳在原控件/色块/安全区内，必要时自然换行但不溢出、不压迫相邻元素；正文、列表等文案完整准确翻译并延续原对齐方式。`,
+    `2. 只替换文字，并保持原图画幅比例、构图、主体、图标、插画、背景纹理、渐变、光影与装饰不变；擦除旧字后的区域用周围背景自然无缝填充。`,
+    `3. 极小、确实模糊不可辨或纯装饰性的文字可保持原样；其余清晰可读的文案不要省略。`
   );
 
   if (code === 'zh-TW') {
@@ -459,7 +454,7 @@ export function buildTranslationPrompt({
   } else if (isRtl) {
     lines.push(
       ``,
-      `补充规范（RTL 排版）：${cleanName}为从右向左（RTL）书写语言，请确保字母连写清晰准确、无多余标音点画、无断笔或粘连畸变；文本按从右向左方向书写，顶部两行标题仍须按上述规则两行分别水平居中，不得改为右对齐。`
+      `补充规范（RTL 排版）：${cleanName}为从右向左（RTL）书写语言，请确保字母连写清晰准确、无多余标音点画、无断笔或粘连畸变；文本按从右向左方向书写，标题须保持原文对齐方式（原文居中则仍水平居中），不得擅自改为其他对齐方式。`
     );
   }
 
@@ -482,53 +477,61 @@ function formatLanguageMeta(targetLanguage) {
 }
 
 /**
- * Layout-agnostic prompt for Doubao VLM to extract ALL visible text items from ANY image
- * (App Store screenshots of any layout, posters, banners, horizontal/vertical, tilted mockups),
- * tagging semantic role & keepOriginal protection.
+ * Layout-agnostic prompt for the VLM to extract ALL readable, meaningful text from ANY image
+ * (posters, banners, product shots, social cards, interface screenshots, packaging, etc.),
+ * tagging semantic role, geometry and keepOriginal protection.
  */
 export function buildExtractTextsPrompt() {
-  return `你是一名专业的视觉本地化文案提取专家。请识别这张图片中的核心可见文字（无论版式是竖版、横版、设备框、海报还是多卡片），并判断每条文字的层级角色和是否应该翻译。
+  return `你是一名专业的视觉文案提取专家。请把这张图片当作任意类型的平面设计稿（海报、Banner、商品图、社交媒体卡片、界面截图、包装或其他任意版式），客观找出其中所有正常可读、有实义的文字，并判断每条文字的视觉层级与是否应当翻译。
 
 请严格返回一个合法 JSON 对象（不要输出任何 Markdown 代码块或多余说明），格式如下：
 {
-  "appContext": "用 1 句简短中文概括画面类型（若为 App Store 应用截图请以「App Store 应用截图，……」开头）、产品品类与核心卖点",
+  "appContext": "用 1 句简短中文概括画面类型（如「海报」「商品图」「应用界面截图」等）、主题与用途",
   "textItems": [
     {
       "id": "t_1",
       "role": "headline | subtitle | callout | ui | other",
-      "text": "完整原文（仅主/副标题用 \\n 保留原视觉换行，其余 UI 文案保持单行）",
+      "text": "完整原文（原视觉上为多行的标题用 \\n 保留换行；单行文案不要插入换行）",
       "lines": 2,
       "keepOriginal": false,
-      "reason": "简短说明角色、高亮胶囊/图标样式或保留/翻译提示"
+      "reason": "简短说明：文字在画面中的位置/层级/样式（如是否带高亮底色或描边），或保留/翻译的理由",
+      "bbox": [120, 60, 880, 260],
+      "textColor": "#FFFFFF",
+      "textAlign": "center",
+      "decorated": false
     }
   ]
 }
 
 提取与分类规则：
-1. **App Store 应用截图主次分级提取（极其重要）**：
-   - 若画面是 **App Store / 应用商店截图**（通常为顶部 1~2 行营销主副标题 + 下方/中间的手机或平板设备屏幕展示）：
-     - **重点必提**：设备外部/顶部的核心营销主标题与副标题（通常为画面最上方前两行大字，标为 role="headline" / "subtitle"）以及外部醒目的悬浮角标（role="callout"）。
-     - **顶部两行标题必须成组保留**：若应用截图顶部营销标题在原图中占两行，必须将这两行合并为同一个 role="headline" 条目，text 用且仅用 1 个 \\n 分成 2 行，lines 必须为 2；严禁拆成两个独立条目或合并成一行。并在 reason 中明确注明「顶部两行标题；输出必须恰好两行且两行分别水平居中」。
-     - **手机屏幕内部实行轻量提取**：仅挑选手机屏幕内**字号较大、独立清晰、最核心的少量关键 UI 元素**（例如屏幕内的主页面大标题、主要 CTA 按钮，一般不超过 2~4 条，标为 role="ui"）；**直接跳过不提取**手机屏幕内字号较小、密集排布的次要正文、列表细节、卡片长句、模拟动态/聊天/新闻内容、微缩图标小标签、底部导航细小文字、状态栏以及带透视倾斜或轻微模糊的小字，避免生图时在小控件内强行重绘引发糊字或质检误报。
-   - 若画面为非 App Store 截图的常规营销海报/Banner/多卡片图，则按视觉从上到下、从重要到次要的顺序完整提取各区块可见文字。
-2. **主/副标题与行内高亮胶囊处理**：
-   - 同一块主营销标题（包括同一行内由「彩色圆角高亮胶囊/底色块 + 普通文字」组合而成的标题，如「[搜索图标 浏览快速，] 当属 / Google Chrome」或「使用 [镜头图标 智能镜头] / 搜索眼前所见」）请合并为一个 role="headline" 项，并用 \\n 保留原视觉分行。
-   - **若主/副标题中含有彩色高亮胶囊/底色块及其内嵌图标**，务必在 reason 中明确注明「哪一行的哪段词位于彩色高亮胶囊内、是否含内嵌图标」（例如：「主标题；第1行「智能镜头」位于蓝色高亮胶囊内且左侧含镜头图标，翻译时保持该核心概念在第1行」）。
-   - 副标题标为 role="subtitle"；悬浮角标/引导气泡标为 role="callout"；应用界面内的标题/按钮/图标标签/资讯卡片/日期标为 role="ui"。
-3. **图标与字段严格拆分、UI 文案不硬换行（极其重要）**：
-   - 不要把按钮、胶囊或标签前后的独立 UI 图标（如 "+" 加号、放大镜、相机/镜头、日历、人数、搜索图标）拼进文字，也不要擅自改写成 "|" 分隔符（例如按钮 "+ Add Memory" 只提取纯文字 "Add Memory"）。
-   - 被图标或明显空白隔开的独立信息字段（例如日期 "Jun 18 – Jun 24, 2026" 与人数 "3 Travellers"）必须拆分成**两条独立的 textItems**，严禁合并成一条。
-   - 仅 role="headline" 与 role="subtitle" 保留 \\n 视觉分行；**所有 role="ui" / "callout" / "other" 文案（包括图标下方窄列折行标签、新闻卡片标题、日历圆圈徽章等）一律拼接为单行纯文本，不要插入 \\n 硬换行**。
-4. 以下内容务必标记 keepOriginal=true：状态栏时间（如 9:41）、纯数字/价格/版本号、网址 URL（如 https://... 或 lens.google.com）、品牌与第三方平台名（如 Google、Spotify、Apple Music、YouTube、Gmail、SoundCloud）、虚构人名/歌手名/歌曲名/专辑名等专有名词。
-5. 带有月份缩写或英文日期的文案（如 "Jun 18 – Jun 24, 2026"、"Jun 18"、"JAN 22"）标记 keepOriginal=false，便于按目标语言本地化；对于混合了通用动作与品牌名的短语（如 "Pre-save on Spotify"、"Google 智能镜头"），标记 keepOriginal=false，并在 reason 中注明需保留的品牌名。
+1. **通用提取原则（不预设场景）**：
+   - 按画面实际的视觉层级识别文字：不要假设标题一定在顶部、一定两行或一定居中，也不要因为画面不是常见的某类设计就跳过任何区域。
+   - 提取所有正常可读、有实义的文字：主/副标题、正文、列表、按钮、标签、卡片文案、导航、日期、徽章、角标、气泡等。仅跳过确实无法辨认的文字（严重模糊、被遮挡、透视变形到无法读出）与纯装饰性符号/无意义水印。
+   - 同一视觉块内的多行文案（如一个多行标题块或一段折行文案）合并为一个条目，用 \\n 保留原视觉换行，lines 等于实际行数；被明显空白、图标或独立控件分隔的字段要拆成不同条目。
+   - 不要因为文字位于内嵌的卡片、截图、宣传图或插图里就跳过；其中清晰可见的说明、功能标签、属性说明、营销短句都要提取并翻译。只有品牌名、产品名、平台名、人名、URL、纯数字/价格/版本号等专有名词才标记 keepOriginal=true。
+   - 日期与月份标记 keepOriginal=false，按目标语言习惯本地化；混合普通动作与品牌名的短语（如 "Pre-save on Spotify"）也标记 false，并在 reason 中注明要保留的品牌名。
+2. **role 角色判定（只看文字的视觉层级，不依赖场景）**：
+   - "headline"：画面中最主要、最醒目的标题块（通常字号最大、字重最重，可以是 1 行、2 行或更多行，不限定位置）；
+   - "subtitle"：紧邻主标题的次级标题/副标题；
+   - "callout"：独立强调的角标、气泡、悬浮徽章、促销贴片等；
+   - "ui"：按钮、标签、导航、列表项、图标说明等简短的界面/控件文案（不限于真实软件界面，海报里的按钮、标签、卡片短文案也用它）；
+   - "other"：正文、描述、日期及其他未能归入以上的文字。
+3. **换行、图标与字段（极其重要）**：
+   - 只有 role="headline" / "subtitle" 在原图有视觉换行时才用 \\n 保留（lines 为实际行数）；其他 role 一律合并为单行纯文本，不插入 \\n。
+   - 不要把文字前后的独立图标（如 +、放大镜、相机、日历、人数、搜索图标等）拼进 text，也不要擅自改写成 "|" 分隔符（例如 "+ Add Memory" 只提取纯文字 "Add Memory"）。
+   - 同一行内由「彩色胶囊/底色块 + 普通文字」组合的标题视为同一个 headline 条目；若出现，在 reason 中说明哪一行的哪段词位于胶囊内、是否带内嵌图标。
+4. **保留原文（keepOriginal）判定**：
+   - 标记 keepOriginal=true：纯数字/价格/版本号、网址 URL、品牌/平台名、人名、作品名等专有名词，及按原样保留的符号性文字。
+   - 标记 keepOriginal=false：其他需要翻译的文案，包括带月份/日期的文案及带品牌的混合动作短语。
+5. **主标题的几何与样式信息（仅 role="headline" 必须返回，极其重要）**：
+   - \`bbox\`：整个标题块（包含它的全部行）的归一化外接框 \`[x0, y0, x1, y1]\`，取 0~1000 的整数，原点在图片左上角（x 向右、y 向下）；必须紧贴文字外沿，多行时用一个框包住所有行，不要把无关背景/插画框进去。
+   - \`textColor\`：标题文字的主色，\`#RRGGBB\` 十六进制。
+   - \`textAlign\`：该标题在原图中的对齐方式："left" | "center" | "right"。
+   - \`decorated\`：原图标题是否使用彩色高亮胶囊/底色块/描边/渐变/阴影/内嵌图标等非纯色文字效果（true/false）。
+   - 即使该标题保留原文（keepOriginal=true）也要返回 bbox / textColor / textAlign / decorated。
 6. **JSON 转义规范（极其重要）**：所有字符串值（appContext / text / reason）内部若需引用词语，优先使用「」替代英文双引号；若原文确实含英文双引号（"）或换行，必须严格转义为 \\" 与 \\n，严禁输出未转义的英文双引号。`;
 }
 
-/**
- * Layout-agnostic prompt for Doubao LLM to translate all extracted text items across
- * one or multiple screenshots into target languages, keeping same-role headlines balanced
- * in visual length and line count across the entire batch!
- */
 export function buildTranslateTextsPrompt({
   items,
   targetLanguages,
@@ -546,7 +549,7 @@ export function buildTranslateTextsPrompt({
 
   const itemSpecs = (Array.isArray(items) ? items : []).map((it) => ({
     id: it.id,
-    role: it.role || 'ui',
+    role: it.role || 'other',
     text: it.text,
     lines: it.lines || 1,
     hint: it.hint || '',
@@ -558,10 +561,11 @@ export function buildTranslateTextsPrompt({
   }
 
   const multiImageModeNotice = multiImageMode
-    ? `\n当前为多图批量模式：同批包含多张应用截图，以下套图一致性规则必须全部强制遵守。\n`
+    ? `\n当前为多图批量模式：同批包含多张图片。同一目标语言下的整套文案应像出自同一位设计师之手：层级相同的文案保持一致的风格，标题保持相同的行数结构与相近的视觉长度。\n`
     : '';
 
-  return `你是一名顶级应用商店与营销物料本地化创意总监（擅长母语营销意译，绝不写生硬的翻译腔）。请结合产品场景，将下方待翻译文案精准意译为指定的目标语言。
+  return `你是一名资深本地化创意总监，擅长地道的母语营销与产品文案（绝不写生硬的翻译腔）。请结合画面场景，将下方待翻译文案精准意译为指定目标语言。每条文案的 role 表示它在画面中的视觉层级，请按层级本身处理，不要预设任何特定版式。
+
 ${trimmedContext ? `\n产品与画面场景参考：${trimmedContext}\n` : ''}
 目标语言列表：
 ${langSpecs.join('\n')}
@@ -569,35 +573,37 @@ ${langSpecs.join('\n')}
 待翻译文案（JSON）：
 ${JSON.stringify(itemSpecs, null, 2)}
 
-核心翻译与套图一致性规范：${multiImageModeNotice}
-- role="headline" / "subtitle"（营销主/副标题，如 App Store 截图顶部前两行核心文案）：
-  1. **最高翻译权重**：对于 App Store 应用截图，顶部前两行的 headline / subtitle 是整张图的核心视觉焦点，务必投入最高打磨精度；**严禁词对词生硬直译**，必须像母语产品增长团队写的宣传主图一样自然顺口、有传播力，且必须完整覆盖原行语义（严禁漏译原行中的任何修饰词或连接词导致生图时残留原文）。
-  2. **行内高亮胶囊与分行锚定（极其重要）**：如果 hint 中注明某一行包含「彩色高亮胶囊/底色块」包裹的核心词（例如第1行包含「浏览快速」或「智能镜头」），翻译时务必**保持该核心概念仍在同一行**，切勿将上下两行语序对调导致高亮胶囊错位或丢失（例如「使用 智能镜头\\n搜索眼前所见」优先译为英文 "Use Google Lens\\nSearch what you see"、日语 "Google レンズで\\n目の前を検索"、韩语 "Google 렌즈로\\n눈앞을 바로 검색"、西语 "Usa Google Lens\\nBusca lo que ves"、德语 "Mit Google Lens\\nsuchen, was du siehst"、阿语 "استخدم Google Lens\\nللبحث عما تراه"）。同时去掉胶囊短语末尾多余的中文逗号或顿号（不要译成 "Fast Browsing," 这种孤立逗号结尾）。
-  3. **App Store 截图顶部两行标题的版式约束（极其重要）**：
-     - **严格两行展示**：若顶部营销标题属于应用截图且原图为两行（包括合并为一个双行 headline，或分别给出 headline / subtitle 两项共同构成顶部两行标题），译文必须严格输出为恰好 2 行，两行之间用且仅用 1 个 \\n 分隔；严禁合并成 1 行，也不得拆成 3 行及以上（原图明确只有 1 行标题时则保持 1 行）。
-     - **两行均须居中**：两行译文用于顶部标题区域各自水平居中展示，必须保证两行语义完整、视觉长度均衡、沿标题中轴左右对称，避免上长下短、头重脚轻或偏向一侧。
-  4. **多图模式字体与套图一致性（极其重要）**：多图模式下，同一目标语言下整套截图顶部两行标题必须保持相同的两行结构，各张图标题的总字数、每行视觉长度尽量对称一致；同一批标题应让人一眼看出使用同一套字体家族、字重与字号层级，为后续生图阶段整套图保持统一字体创造条件，从源头避免某张图字体或字号明显跳变。
-  5. 用 \\n 在自然语义断点处给出美观断行（禁止把一个词硬拆成两行）；除上述顶部两行标题外，其余单行文案不得插入换行。
-- role="callout" / "ui"（气泡提示、手机屏幕内按钮、图标下方短标签、界面标签、资讯卡片、日期）：
-  1. **轻量极简优先**：对于 App Store 截图手机屏幕内的 ui 文案，务必做到轻量、简短、好排版（优先用 1~3 个高频短词，字数不超过原文视觉宽度），避免长译文在窄小 UI 空间内溢出或糊字。
-  2. **严禁对 ui / callout / other 插入 \\n 换行符**，全部输出单行文本。
-  3. **窄空间极致简练（极其重要）**：图标下方短标签、底部导航栏和胶囊按钮空间极窄，务必选用目标语言原生应用中最简短地道的常用词（字数尽量贴近原文视觉宽度），严禁译成冗长短语撑爆列宽或导致小字糊成一团（例如德语「最近打开的标签页」优先用 "Letzte Tabs" 而非 "Zuletzt geöffnete Tabs"；阿拉伯语「书签」优先用 "المفضلة" 或 "الإشارات" 而非 "الإشارات المرجعية"、「最近打开的标签页」用 "أحدث التبويبات" 而非 "علامات التبويب المفتوحة مؤخرا"）。
-  4. **实体与百科名称准确简短**：动植物、商品、地点等视觉识别结果标签应采用目标语言最常见、简短的通用名（例如日语「红姜」用 "レッドジンジャー"、「山姜」用 "ゲットウ"，避免生僻超长片假名）；官方栏目专名（如 Google 官方博客「关键词」）简短处理或保留 "Keyword"，避免冗长直译。
-  5. 日期与月份（如 "Jun 18"、"Jun 18 – Jun 24, 2026"）按目标语言习惯本地化（如简体中文 "6月18日"、阿拉伯语 "18 يونيو" / "18 – 24 يونيو 2026"）。
-  6. 句子中的知名品牌名（如 Google、Chrome、Lens、Spotify、Apple Music、YouTube、Gmail）按目标市场官方习惯保留或规范音译（如 Google Chrome 保持英文原样）；不要在纯文字首尾额外添加 "+"、"|" 等装饰符号。
-- 繁体中文 (zh-TW) 请使用台湾/香港地区自然用词与标准繁体字形。
+核心翻译规范：${multiImageModeNotice}
+一、通用规则：
+1. 完整准确地传达原意，不遗漏修饰词或连接词，不自行增删信息，不残留源语言文字，不出现重复词句。
+2. 尊重原文换行：text 中含 \\n（lines > 1）的 headline / subtitle 必须用且仅用相同数量的 \\n 输出相同行数（如原文两行则译文恰好两行）；原文只有一行的必须保持单行。callout / ui / other 一律输出单行纯文本，严禁插入 \\n。
+3. 译文措辞要自然、精炼，视觉长度尽量贴近原文，避免明显变长导致溢出；但不得为了简短而漏译或改变语义。
+4. 品牌名、平台名、专有名词、URL、纯数字、价格与版本号按目标市场习惯保留原文；带月份或日期的文案按目标语言习惯本地化（如简体中文 "6月18日"、阿拉伯语 "18 يونيو"）；不要在译文首尾添加 "+"、"|" 等装饰符号。
+5. 多图模式：同一目标语言下，各图同 role 的文案要保持一致的风格与层级；尤其 headline 在各图中必须保持相同的行数结构（原文都是两行则整套译文都是两行，原文一行则保持一行），总字数与每行视觉长度尽量对称一致，让人一眼看出是同一套设计系统。
+二、role="headline" / "subtitle"：
+1. 这是画面的视觉焦点，要投入最高打磨精度：用地道、自然、有传播力的母语标题文案，避免词对词直译；完整覆盖原意。
+2. 若 hint 说明某一行包含「高亮胶囊/底色块/内嵌图标」，必须让对应的核心概念或关键词保持在原来同一行，不要对调上下两行；去掉胶囊短语末尾多余的中文逗号或顿号。
+3. 若原文是多行，要在自然语义断点处切分（不得把一个词拆到两行），各行的视觉长度尽量均衡；若原文只有一行，不得为了对齐而强行拆成多行。
+三、role="callout" / "ui"（角标、气泡、按钮、标签、导航、列表项、图标说明等短文案）：
+1. 优先用目标语言中最简短、地道、常用的表达（通常 1~3 个高频短词），尽量贴近原文视觉宽度，确保能在原有控件/色块内完整容纳、不溢出；但须以准确完整为前提。
+2. 一律单行纯文本，禁止 \\n。
+3. 动植物、商品、地点等实体标签使用当地最常见、简短的通用名；日期与月份按目标语言习惯本地化。
+四、role="other"（正文、描述、列表、日期等）：
+1. 完整准确地翻译，不遗漏、不擅自增删，保持原文的单行结构。
+2. 语言风格与整张图的基调一致；短空间文案同样优先简洁。
+- 繁体中文 (zh-TW)：使用台湾/香港地区自然用词与标准繁体字形。
 - 阿拉伯语 (ar) / 希伯来语 (he) / 乌尔都语 (ur) 专项规范：
   1. **严禁添加可选标音符号（تشكيل / tashkeel）**：阿拉伯语一律输出干净的无音符现代标准拼写，禁止使用 shadda (ّ)、tanwin (ً ٌ ٍ) 及短元音符号（例如写 "تصفح"、"عما"、"مؤخرا"、"نسهل" 而非 "تصفّح"、"عمّا"、"مؤخرًا"、"نسهّل"），防止生图模型在小字渲染时产生笔画粘连畸变。
   2. 严格遵守标准正字法（例如阿拉伯语介词拼写为 "إلى" 而非 "إلي"，"ذكرى" 末尾使用 ألف مقصورة "ى" 而非 "ي"，地名采用当地常见标准音译）。
-  3. 阿拉伯语中数字与名词组合按自然语序写作「数字在前、名词在后」（如 "3 Travellers" → "3 مسافرين"）；若原短语含方向箭头（如 "View All →"），镜像为 "←"（如 "عرض الكل ←"）。
+  3. 阿拉伯语中数字与名词组合按自然语序写作「数字在前、名词在后」（如 "3 Travellers" → "3 مسافرين"）；若原短语含方向箭头（如 "View All →"），镜像为 "←"（如 "عرض الكل ←"）；标题按原文对齐方式排版，原文居中的仍保持居中，不要擅自改为右对齐。
   4. 严禁在译文首尾附加 "+"、"|" 等中性双向符号，防止生图模型在 RTL 双向排版时重复渲染符号。
 ${extraRules.join('\n')}
 
-请严格返回一个合法 JSON 对象（不要输出 Markdown 代码块或任何解释；所有译文字符串内严禁出现未转义英文双引号 " 或原始换行，内部引号须转义为 \\" 或改用弯引号/书名号，主/副标题换行须写为 \\n），结构如下：
+请严格返回一个合法 JSON 对象（不要输出 Markdown 代码块或任何解释；所有译文字符串内严禁出现未转义英文双引号 " 或原始换行，内部引号须转义为 \\" 或改用弯引号/书名号，headline / subtitle 的换行须写为 \\n），结构如下：
 {
   "translations": {
     "<语言code>": {
-      "<item.id>": "译文（仅主/副标题用 \\n 分行，其余 UI 项保持单行）"
+      "<item.id>": "译文（仅 headline / subtitle 且原文多行时用 \\n 分行，其余保持单行）"
     }
   }
 }`;
@@ -693,12 +699,19 @@ export function buildLockedTranslationPrompt({
   keepOriginalTerms = [],
   customPrompt,
   multiImageMode = false,
+  programmaticHeadlineSources = [],
 }) {
   const { code, cleanName, langLabel } = formatLanguageMeta(targetLanguage);
   const isRtl = RTL_LANG_CODES.has(code);
   const extraKeepFromPairs = [];
   const trimmedCustom = String(customPrompt || '').trim().replace(/[。.]$/, '');
-
+  const eraseSources = (Array.isArray(programmaticHeadlineSources) ? programmaticHeadlineSources : [])
+    .map((t) => String(t || '').trim())
+    .filter(Boolean);
+  // When a headline is rendered later by the deterministic canvas overlay, Seedream only
+  // has to erase the original title and must NOT draw any replacement title itself.
+  const hasProgrammaticHeadlines = eraseSources.length > 0;
+  const eraseSourceKeys = new Set(eraseSources.map((t) => t.replace(/\s+/g, ' ').trim()));
   const headlinePairs = [];
   const otherPairs = [];
   let hasHeadlineVisualBadge = false;
@@ -708,6 +721,13 @@ export function buildLockedTranslationPrompt({
     const rawSrc = String(pair.source).replace(/\r\n/g, '\n').trim();
     const rawTgt = String(pair.target).replace(/\r\n/g, '\n').trim();
     if (!rawSrc || !rawTgt) continue;
+    const isHeadlineRole = pair.role === 'headline' || pair.role === 'subtitle';
+    const rawSrcKey = rawSrc.replace(/\s+/g, ' ').trim();
+    if (isHeadlineRole && hasProgrammaticHeadlines && eraseSourceKeys.has(rawSrcKey)) {
+      // The translated headline is drawn by the shared typography overlay after generation.
+      // Skip before sanitizeLockedPair so no leftover title fragments leak into keep-terms.
+      continue;
+    }
     const { src: srcClean, tgt: tgtClean } = sanitizeLockedPair(
       rawSrc,
       rawTgt,
@@ -716,7 +736,6 @@ export function buildLockedTranslationPrompt({
     );
     if (!srcClean || !tgtClean || srcClean === tgtClean) continue;
 
-    const isHeadlineRole = pair.role === 'headline' || pair.role === 'subtitle';
     if (isHeadlineRole) {
       const styleNote = String(pair.styleNote || '').trim();
       const hasPillHint = /(胶囊|高亮|色块|底色|徽章|图标)/.test(styleNote);
@@ -731,28 +750,39 @@ export function buildLockedTranslationPrompt({
       const pillSuffix = hasPillHint
         ? '（完全清空原行胶囊内外的全部旧字，本行译文仅渲染一次、严禁在胶囊内外重复出现同一短语或残留原字；完整保留原彩色高亮胶囊底色与内嵌图标，并随对应译文长度自适应胶囊宽度）'
         : '';
+      const rawAlign = String(pair.textAlign || '').trim().toLowerCase();
+      const align = rawAlign === 'left' || rawAlign === 'right' ? rawAlign : 'center';
+      const alignDesc =
+        align === 'left' ? '保持左对齐' : align === 'right' ? '保持右对齐' : '各行分别水平居中';
+      // 以原图的视觉行数为准，而不是写死“两行”：1 行、2 行、3 行标题都按实际行数处理。
+      const desiredLineCount = Math.max(1, Math.min(4, srcLines.length || 1));
 
-      const requiresTwoLineLayout = srcLines.length === 2 || tgtLines.length > 1;
-      if (requiresTwoLineLayout && tgtLines.length !== 2) {
-        // Keep the redraw instruction aligned with the title layout rule even if
-        // the locked target was manually edited to one line or three-or-more lines.
-        const reflowText =
-          tgtLines.length > 2 ? collapseLineBreaks(tgtClean) : tgtLines[0] || tgtClean;
+      if (desiredLineCount > 1) {
+        if (tgtLines.length === desiredLineCount) {
+          const tgtDesc = tgtLines.map((l, i) => `第${i + 1}行 "${l}"`).join('，');
+          headlinePairs.push(
+            `  - 原标题（${srcDesc}）→ 彻底替换为 ${desiredLineCount} 行（${alignDesc}）：${tgtDesc}${pillSuffix}`
+          );
+        } else {
+          // Keep the redraw instruction aligned with the title layout rule even if the locked
+          // target was manually edited to a different number of lines.
+          const reflowText = collapseLineBreaks(tgtClean);
+          headlinePairs.push(
+            `  - 原标题（${srcDesc}）→ 彻底替换为 "${reflowText}"：必须在不改动、遗漏或重复任何词句的前提下，于自然语义断点处排成恰好 ${desiredLineCount} 行，${alignDesc}${pillSuffix}`
+          );
+        }
+      } else if (tgtLines.length <= 1) {
         headlinePairs.push(
-          `  - 原标题（${srcDesc}）→ 彻底替换为 "${reflowText}"：必须在不改动、遗漏或重复任何词句的前提下，于自然语义断点处排成恰好 2 行，两行分别水平居中显示${pillSuffix}`
-        );
-      } else if (tgtLines.length === 2) {
-        const tgtDesc = tgtLines.map((l, i) => `第${i + 1}行 "${l}"`).join('，');
-        headlinePairs.push(
-          `  - 原标题（${srcDesc}）→ 彻底替换为 2 行（两行分别水平居中）：${tgtDesc}${pillSuffix}`
+          `  - 原标题（${srcDesc}）→ 彻底替换为 "${tgtLines[0] || tgtClean}"（${alignDesc}）${pillSuffix}`
         );
       } else {
+        const reflowText = collapseLineBreaks(tgtClean);
         headlinePairs.push(
-          `  - 原标题（${srcDesc}）→ 彻底替换为 "${tgtLines[0] || tgtClean}"${pillSuffix}`
+          `  - 原标题（${srcDesc}）→ 彻底替换为 "${reflowText}"：保持单行，${alignDesc}${pillSuffix}`
         );
       }
     } else {
-      // Collapse line breaks for UI/callout/other items so no "/" separator is ever drawn literally
+      // Collapse line breaks for non-headline items so no "/" separator is ever drawn literally
       const srcFlat = collapseLineBreaks(srcClean);
       const tgtFlat = collapseLineBreaks(tgtClean);
       if (!srcFlat || !tgtFlat || srcFlat === tgtFlat) continue;
@@ -782,19 +812,40 @@ export function buildLockedTranslationPrompt({
     lines.push(`${idx++}. 最高优先级指令：${trimmedCustom}（若与下方规则冲突，以本条为准）。`);
   }
 
+  if (hasProgrammaticHeadlines) {
+    const eraseDesc = eraseSources
+      .slice(0, 8)
+      .map((source) => {
+        const sourceLines = source
+          .split(/\n+/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+        return sourceLines.length > 1
+          ? sourceLines.map((l, i) => `第${i + 1}行"${l}"`).join('，')
+          : `"${sourceLines[0] || source}"`;
+      })
+      .join('；');
+    lines.push(
+      `${idx++}. 标题区域留空（后期程序化排版，极其重要）：必须把被程序接管的原标题（原标题：${eraseDesc}）彻底擦除，并用周围背景的原始渐变、光影与纹理自然无缝填充，使该区域成为完全不含任何文字的干净背景。绝对不要在该区域渲染任何新的标题、翻译文字、占位符、横线、边框、图标或装饰，也不要保留或重画原标题；标题由程序在后期统一排版。你只需生成干净背景并本地化其余文案。`
+    );
+  }
+
   if (headlinePairs.length > 0) {
     lines.push(
-      `${idx++}. 主/副营销标题严格替换（彻底擦除原主标题全部旧字，严禁残留任何源语言字词，逐字精准渲染，禁止自行改词、漏行、重复词或错字）：\n${headlinePairs.join('\n')}`
+      `${idx++}. 主/副标题严格替换（彻底擦除原标题全部旧字，严禁残留任何源语言字词，逐字精准渲染，禁止自行改词、漏行、重复词或错字）：\n${headlinePairs.join('\n')}`
     );
-    lines.push(`${idx++}. 顶部两行标题版式约束：${APP_SCREENSHOT_TITLE_LAYOUT_RULE}`);
+    lines.push(`${idx++}. 标题版式约束：${MULTILINE_HEADLINE_LAYOUT_RULE}`);
     if (multiImageMode) {
       lines.push(`${idx++}. ${MULTI_IMAGE_TITLE_FONT_RULE}`);
     }
   }
 
   if (otherPairs.length > 0) {
+    const titlePriorityNote = hasProgrammaticHeadlines
+      ? '被程序接管的标题区已另行要求擦空，不要把任何标题文字画回该区域'
+      : '优先把渲染精度集中于主/副标题';
     lines.push(
-      `${idx++}. 界面与辅助文字轻量原位替换（每条原文仅在其原本精确位置简洁替换，禁止画出多余斜杠或符号；若为 App Store 应用截图，手机屏幕内未列出的极小文字或次要细节保持画面干净或维持原貌即可，优先把渲染精度集中于上方主/副标题）：\n${otherPairs.join('\n')}`
+      `${idx++}. 其余文案原位替换（清单中每一条都必须在其原本精确位置完成替换，严禁漏项、禁止画出多余斜杠或符号；${titlePriorityNote}）：\n${otherPairs.join('\n')}`
     );
   }
 
@@ -808,16 +859,24 @@ export function buildLockedTranslationPrompt({
     ? '；原标题内的彩色高亮胶囊/底色块与内嵌图标（如搜索、相机/镜头等图标）须完整保留并随译文长度自然调整宽度，绝不删除图标或丢失胶囊底色'
     : '；若标题或标签含彩色高亮胶囊及内嵌图标，须保留原胶囊样式与图标并随译文自适应宽度';
 
+  if (hasProgrammaticHeadlines && headlinePairs.length === 0) {
+    lines.push(
+      `${idx++}. 字体与视觉一致性：被接管的标题区域已要求擦空，严禁恢复其中任何文字；除该区域外严格延续原图其余文字的字体风格、字重层级、文字颜色及描边/阴影效果，其他文本延续原图对齐方式；同一行及同级文案字号一致、笔画清晰饱满无畸变；短标签、按钮等控件内文字须完整容纳于原控件安全区内（必要时在控件宽内自然换行，不溢出不压迫邻项）。`
+    );
+  } else {
+    lines.push(
+      `${idx++}. 字体与视觉一致性：严格延续原图的字体风格、字重层级、文字颜色及描边/阴影效果；标题须按前述版式约束排版，其他文本延续原图对齐方式；同一行及同级文案字号一致、笔画清晰饱满无畸变，严禁随意放大缩小字号${pillPreservationClause}；缩略标签、按钮等控件内文字须完整容纳于原控件安全区内（必要时在控件宽内自然换行，不溢出不压迫邻项）。`
+    );
+  }
   lines.push(
-    `${idx++}. 字体与视觉一致性：严格延续原图字体风格、饱满厚重的字重层级、文字颜色及描边/阴影效果；除顶部两行标题须按前述规则分别水平居中外的其他文本延续原图对齐方式；同一行及同级标题必须字号完全一致、笔画清晰饱满无畸变，严禁随意放大缩小字号${pillPreservationClause}；图标下方短标签、按钮与悬浮气泡内文字须完整居中容纳于原控件安全区内（必要时在控件宽内自然换行，不溢出不压迫邻项）。`,
-    `${idx++}. 画面保真：仅替换上述指定文字，原文字擦除后的区域用周围背景的原始渐变与纹理自然无缝填充；100% 保持原图的画幅比例、构图边缘、设备外观、UI 组件边框、状态栏、按钮与标题内嵌图标、插画与整体光影色彩不变。`
+    `${idx++}. 画面保真：仅替换上述指定文字，原文字擦除后的区域用周围背景的原始渐变与纹理自然无缝填充；100% 保持原图的画幅比例、构图、主体外观、图标、插画、背景装饰与整体光影色彩不变。`
   );
 
   if (code === 'zh-TW') {
     lines.push(`${idx++}. 字形规范：统一采用标准繁体中文传统字形。`);
   } else if (isRtl) {
     lines.push(
-      `${idx++}. RTL 排版适配：${cleanName}为从右向左（RTL）书写语言，请确保所有字母连写笔画清晰准确、无多余标音点画、无断笔或粘连畸变、严禁混入源语言残字或错拼字母；文本按从右向左方向书写，顶部两行标题仍须按前述规则各自水平居中，不得改为右对齐。`
+      `${idx++}. RTL 排版适配：${cleanName}为从右向左（RTL）书写语言，请确保所有字母连写笔画清晰准确、无多余标音点画、无断笔或粘连畸变、严禁混入源语言残字或错拼字母；文本按从右向左方向书写，标题须遵循前述版式约束（原文居中的标题仍保持居中），不得擅自改变对齐方式。`
     );
   }
 
@@ -856,7 +915,7 @@ export function buildInspectImagePrompt({
     : [];
 
   const lines = [
-    `你是一名客观务实的视觉本地化**轻量质检**专家。请对比「图 1（原图）」与「图 2（生成图）」，快速判断图 2 的${langLabel}本地化结果是否存在**明显影响上架或交付的严重硬伤**。`,
+    `你是一名客观务实的视觉本地化**轻量质检**专家。请对比「图 1（原图）」与「图 2（生成图）」，快速判断图 2 的${langLabel}本地化结果是否存在**明显影响交付的严重硬伤**。`,
   ];
 
   if (trimmedCustom) {
@@ -864,16 +923,16 @@ export function buildInspectImagePrompt({
   }
   if (corePairs.length > 0) {
     lines.push(
-      `\n【核心主/副标题替换清单（必检重点，通常为画面顶部前两行文案）】：\n${corePairs.slice(0, 12).join('\n')}`
+      `\n【核心标题替换清单（必检重点，视觉层级最高的主/副标题）】：\n${corePairs.slice(0, 12).join('\n')}`
     );
   } else {
     lines.push(
-      `\n注：本次为图像模型直接本地化出图（无预设固定译文清单），只要核心营销标题语义准确、符合${cleanName}自然表达，**任何合理的同义意译均为合格**，切勿因为措辞风格不同而判不通过。`
+      `\n注：本次为图像模型直接本地化出图（无预设固定译文清单），只要核心标题语义准确、符合${cleanName}自然表达，**任何合理的同义意译均为合格**，切勿因为措辞风格不同而判不通过。`
     );
   }
   if (secondaryPairs.length > 0) {
     lines.push(
-      `\n【界面与辅助文案替换清单（轻量参考，允许简化或保留原貌）】：\n${secondaryPairs.slice(0, 12).join('\n')}`
+      `\n【其余文案替换清单（轻量参考，允许简化表达）】：\n${secondaryPairs.slice(0, 12).join('\n')}`
     );
   }
   if (keepTerms.length > 0) {
@@ -884,17 +943,17 @@ export function buildInspectImagePrompt({
 
   lines.push(`
 轻量质检标准（仅抓严重硬伤，宁可放行绝不误杀）：
-1. **核心大标题明显漏译**：主标题或副标题（尤其是 App Store 截图顶部前两行）是否仍大片残留源语言未翻译，或整体语言明显搞错。
+1. **核心标题明显漏译**：主标题或副标题是否仍大片残留源语言未翻译，或整体语言明显搞错。
 2. **严重乱码 / 毁字 / 重复渲染**：核心主/副标题是否出现明显不可读的乱码方块、整句重复画两遍、或关键单词被严重截断缺失。${
     isRtl
       ? `\n   - RTL 专项：核心主/副标题中的${cleanName}文字是否出现大面积断笔错乱或混入英文/中文残字。`
       : ''
   }
-3. **关键主体或品牌损坏**：设备边框、主插画、内嵌图标是否严重变形破损，或第三方平台/品牌名称（如 Spotify、Apple Music、YouTube、SoundCloud、Google）、关键价格/数字被错误翻译、音译或损坏。
-4. **顶部两行标题版式明显异常**：若原图为应用截图且顶部营销标题为两行，生成图必须仍为两行并两行分别水平居中；只有一眼可见的明显违规才判不通过——如明显压成一行、拆成三行及以上，或两行明显偏左/偏右、左右留白严重失衡未沿中轴居中。轻微字距或居中误差、字体风格细微差异予以放行。
+3. **关键主体或品牌损坏**：画面主体、设备边框、主插画、内嵌图标是否严重变形破损，或品牌/平台名称、关键价格/数字被错误翻译、音译或损坏。
+4. **标题版式明显异常**：若原图主标题为多行或居中，生成图必须保持原文的行数与对齐方式；只有一眼可见的明显违规才判不通过——如明显压成一行、标题多行被拆乱，或原图居中的标题明显偏左/偏右、左右留白严重失衡。轻微字距、对齐误差或字体风格细微差异予以放行。
 
 宽容放行原则（极其重要，严格控制误报率）：
-- **App Store 截图手机屏幕内部完全放行**：手机屏幕内部的界面文案、列表、按钮、卡片、状态栏（如 9:41）、小标签属于辅助展示区——哪怕保留原文、简化翻译、或小字略糊，只要没有大面积毁图级乱码，**一律判为通过（passed: true）**。
+- **非核心小字宽容放行**：除核心主/副标题外的辅助文案（按钮、标签、列表、卡片说明、小字等）——哪怕保留原文、简化翻译、或小字略糊，只要没有大面积毁图级乱码，**一律判为通过（passed: true）**。
 - **不苛求极细微的笔画/声调争议**：若整体文字清晰可辨、语义正确，对于极微小的个别声调符号或字体微调（或因图片压缩看不太清的细节），**一律判为通过（passed: true）**，严禁吹毛求疵。
 - **只有存在一眼就能看出的明显硬伤时**，才判为不通过（passed: false）。
 
@@ -904,7 +963,6 @@ export function buildInspectImagePrompt({
   "summary": "简短中文总结（≤40字；通过时简述整体合格，不通过时点出最核心硬伤）",
   "issues": ["若不通过，列出 1~2 条明确具体的硬伤；通过则返回空数组 []"]
 }`);
-
   return lines.join('\n');
 }
 

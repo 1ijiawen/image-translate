@@ -43,6 +43,7 @@ export async function translateImageWithDoubao({
   customPrompt = '',
   lockedPlan = null,
   multiImageMode = false,
+  programmaticHeadlineSources = [],
 }) {
   if (!apiKey) {
     throw new Error(
@@ -57,14 +58,20 @@ export async function translateImageWithDoubao({
     throw new Error('未选择图像翻译模型，请先在右上角「设置」中绑定 API Key 并拉取模型。');
   }
 
-  const prompt =
+  const hasLockedTranslations = Boolean(
     lockedPlan && Array.isArray(lockedPlan.translations) && lockedPlan.translations.length > 0
+  );
+  const hasProgrammaticHeadlines =
+    Array.isArray(programmaticHeadlineSources) && programmaticHeadlineSources.length > 0;
+  const prompt =
+    hasLockedTranslations || hasProgrammaticHeadlines
       ? buildLockedTranslationPrompt({
           targetLanguage,
-          translations: lockedPlan.translations,
-          keepOriginalTerms: lockedPlan.keepOriginalTerms,
+          translations: lockedPlan?.translations || [],
+          keepOriginalTerms: lockedPlan?.keepOriginalTerms || [],
           customPrompt,
           multiImageMode: Boolean(multiImageMode),
+          programmaticHeadlineSources,
         })
       : buildTranslationPrompt({
           targetLanguage,
@@ -1209,6 +1216,69 @@ async function callDoubaoChatJson({
 }
 
 /**
+ * Normalize the headline bounding box returned by the VLM into a [x0, y0, x1, y1]
+ * tuple with each value in 0..1 relative to the image.
+ */
+function normalizeExtractedBbox(raw) {
+  let values = raw;
+  if (typeof raw === 'string') {
+    const text = raw.trim();
+    if (!text) return undefined;
+    try {
+      values = JSON.parse(text);
+    } catch {
+      values = text.split(/[\s,]+/);
+    }
+  }
+  if (!Array.isArray(values) || values.length !== 4) return undefined;
+  let nums = values.map((v) => Number(v));
+  if (nums.some((n) => !Number.isFinite(n))) return undefined;
+  // The prompt asks for 0..1000 normalized coordinates; also accept an already normalized 0..1 box.
+  if (nums.some((n) => n > 1.5)) nums = nums.map((n) => n / 1000);
+  nums = nums.map((n) => Math.max(0, Math.min(1, n)));
+  let [x0, y0, x1, y1] = nums;
+  if (x1 < x0) [x0, x1] = [x1, x0];
+  if (y1 < y0) [y0, y1] = [y1, y0];
+  const width = x1 - x0;
+  const height = y1 - y0;
+  // Reject degenerate / clearly bogus boxes rather than drawing over the image.
+  if (width < 0.02 || height < 0.008) return undefined;
+  return [x0, y0, x1, y1].map((n) => Math.round(n * 10000) / 10000);
+}
+
+function normalizeExtractedTextColor(raw) {
+  const text = String(raw || '').trim();
+  const short = /^#?([0-9a-f]{3})$/i.exec(text);
+  if (short) {
+    return `#${short[1]
+      .split('')
+      .map((c) => c + c)
+      .join('')
+      .toUpperCase()}`;
+  }
+  const full = /^#?([0-9a-f]{6})$/i.exec(text);
+  if (full) return `#${full[1].toUpperCase()}`;
+  return undefined;
+}
+
+function normalizeExtractedTextAlign(raw) {
+  const text = String(raw || '').trim().toLowerCase();
+  if (text === 'left' || text === '左对齐' || text === 'left-aligned') return 'left';
+  if (text === 'center' || text === 'centre' || text === '居中' || text === 'center-aligned') return 'center';
+  if (text === 'right' || text === '右对齐' || text === 'right-aligned') return 'right';
+  return undefined;
+}
+
+function normalizeExtractedDecorated(raw) {
+  if (raw === true || raw === 1) return true;
+  if (raw === false || raw === 0) return false;
+  const text = String(raw ?? '').trim().toLowerCase();
+  if (['true', 'yes', '1', '是'].includes(text)) return true;
+  if (['false', 'no', '0', '否'].includes(text)) return false;
+  return undefined;
+}
+
+/**
  * Use Doubao VLM to extract ALL visible text items & product context from ANY image layout.
  */
 export async function extractTextsWithDoubao({
@@ -1231,7 +1301,7 @@ export async function extractTextsWithDoubao({
         ],
       },
     ],
-    maxTokens: 4096,
+    maxTokens: 6144,
     timeoutMs: 60000,
   });
 
@@ -1246,6 +1316,10 @@ export async function extractTextsWithDoubao({
         1,
         Math.min(6, Number(item?.lines) || text.split(/\r?\n/).filter(Boolean).length || 1)
       );
+      const bbox = normalizeExtractedBbox(item?.bbox);
+      const textColor = normalizeExtractedTextColor(item?.textColor);
+      const textAlign = normalizeExtractedTextAlign(item?.textAlign);
+      const decorated = normalizeExtractedDecorated(item?.decorated);
       return {
         id: String(item?.id || `t_${idx + 1}`),
         role,
@@ -1253,6 +1327,10 @@ export async function extractTextsWithDoubao({
         lines,
         keepOriginal: Boolean(item?.keepOriginal),
         reason: String(item?.reason || '').trim(),
+        ...(bbox ? { bbox } : {}),
+        ...(textColor ? { textColor } : {}),
+        ...(textAlign ? { textAlign } : {}),
+        ...(decorated !== undefined ? { decorated } : {}),
       };
     })
     .filter(Boolean);
@@ -1265,7 +1343,7 @@ export async function extractTextsWithDoubao({
 }
 
 /**
- * Batch translate extracted headline blocks & phone UI text items into multiple target languages.
+ * Batch translate all extracted text items into multiple target languages.
  * Automatically chunks targetLanguages into groups of 5 to avoid JSON output truncation.
  */
 export async function translateTextsWithDoubao({

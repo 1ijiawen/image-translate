@@ -46,7 +46,7 @@ export const TopNav: React.FC<TopNavProps> = ({
         <div className="flex items-center gap-2.5 shrink-0">
           <div className="w-9 h-9 rounded-[12px] bg-white flex items-center justify-center shrink-0 ring-1 ring-[#D6EFE5] shadow-[0_8px_18px_-12px_rgba(8,122,94,0.4)] overflow-hidden">
             <img
-              src="/brand-icon.png"
+              src="/brand-icon.svg"
               alt="Image Translate"
               className="w-8 h-8 object-contain shrink-0"
             />

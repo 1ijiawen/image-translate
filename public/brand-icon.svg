@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
+  <title>Image Translate</title>
+  <defs>
+    <linearGradient id="it-bubble" x1="82" y1="72" x2="450" y2="452" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#0A3C34"/>
+      <stop offset="0.52" stop-color="#086D5C"/>
+      <stop offset="1" stop-color="#12B48E"/>
+    </linearGradient>
+    <linearGradient id="it-mountain" x1="200" y1="195" x2="292" y2="360" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="0.64" stop-color="#DCFFF3"/>
+      <stop offset="1" stop-color="#9FF3DA"/>
+    </linearGradient>
+    <linearGradient id="it-spark" x1="290" y1="130" x2="370" y2="240" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#9CF5DE"/>
+    </linearGradient>
+  </defs>
+  <path d="M156 72H356C412 72 456 116 456 172V302C456 358 414 396 358 396H240L152 468C140 478 118 470 124 452L146 396H156C98 396 56 354 56 300V172C56 116 100 72 156 72Z" fill="url(#it-bubble)"/>
+  <path d="M124 334L204 218C210 209 221 209 227 218L288 300L310 276C316 269 325 269 331 276L388 340C394 348 388 358 378 358H136C124 358 117 344 124 334Z" fill="url(#it-mountain)"/>
+  <path d="M324 140C329 164 344 178 368 184C344 190 329 204 324 228C319 204 304 190 280 184C304 178 319 164 324 140Z" fill="url(#it-spark)"/>
+  <path d="M372 126C374 136 379 141 389 143C379 145 374 150 372 160C370 150 365 145 355 143C365 141 370 136 372 126Z" fill="#90F3D8"/>
+</svg>

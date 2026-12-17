@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Trash2,
   Clock,
@@ -6,6 +6,7 @@ import {
   Loader2,
   ShieldCheck,
   Images,
+  Check,
 } from 'lucide-react';
 import type { HistoryTask, TranslationMode, UploadedImage } from '../types';
 import {
@@ -23,6 +24,7 @@ interface HistorySidebarProps {
   progressText: string;
   onSelectTask: (task: HistoryTask) => void;
   onDeleteTask: (id: string) => void;
+  onDeleteTasks: (ids: string[]) => void | Promise<void>;
   onClearAll: () => void;
 }
 
@@ -58,10 +60,76 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
   progressText,
   onSelectTask,
   onDeleteTask,
+  onDeleteTasks,
   onClearAll,
 }) => {
   const [confirmClearAll, setConfirmClearAll] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [confirmBatchDelete, setConfirmBatchDelete] = useState(false);
+
+  useEffect(() => {
+    if (isGenerating || items.length === 0) {
+      setSelectMode(false);
+      setSelectedIds(new Set());
+      setConfirmBatchDelete(false);
+    }
+  }, [isGenerating, items.length]);
+
+  useEffect(() => {
+    setSelectedIds((prev) => {
+      if (prev.size === 0) return prev;
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (items.some((item) => item.id === id)) next.add(id);
+      }
+      return next.size === prev.size ? prev : next;
+    });
+  }, [items]);
+
+  const exitSelectMode = () => {
+    setSelectMode(false);
+    setSelectedIds(new Set());
+    setConfirmBatchDelete(false);
+    setConfirmDeleteId(null);
+  };
+
+  const enterSelectMode = () => {
+    setConfirmDeleteId(null);
+    setConfirmClearAll(false);
+    setConfirmBatchDelete(false);
+    setSelectedIds(new Set());
+    setSelectMode(true);
+  };
+
+  const toggleSelected = (id: string) => {
+    if (confirmBatchDelete) return;
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const allSelected = items.length > 0 && items.every((item) => selectedIds.has(item.id));
+  const selectedCount = items.reduce(
+    (count, item) => count + (selectedIds.has(item.id) ? 1 : 0),
+    0
+  );
+  const selectedIncludesActive = Boolean(activeTaskId && selectedIds.has(activeTaskId));
+
+  const toggleSelectAll = () => {
+    setSelectedIds(allSelected ? new Set() : new Set(items.map((item) => item.id)));
+  };
+
+  const handleConfirmBatchDelete = () => {
+    const ids = items.filter((item) => selectedIds.has(item.id)).map((item) => item.id);
+    if (ids.length === 0) return;
+    onDeleteTasks(ids);
+    exitSelectMode();
+  };
 
   const sourceImage = sourceImages[0] || null;
   const hasUnsavedDraft =
@@ -82,17 +150,40 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
           </span>
         </div>
 
-        <button
-          type="button"
-          disabled={items.length === 0 || isGenerating || confirmClearAll}
-          onClick={() => {
-            setConfirmDeleteId(null);
-            setConfirmClearAll(true);
-          }}
-          className="px-2 py-1 rounded-md text-[11.5px] font-medium text-[#657E7C] hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer disabled:text-[#B1CBC5] disabled:hover:bg-transparent disabled:hover:text-[#B1CBC5] disabled:cursor-not-allowed shrink-0"
-        >
-          清空
-        </button>
+        <div className="flex items-center gap-0.5 shrink-0">
+          {selectMode ? (
+            <button
+              type="button"
+              onClick={exitSelectMode}
+              className="px-2 py-1 rounded-md text-[11.5px] font-medium text-[#3F605C] hover:text-[#078463] hover:bg-emerald-50 transition-colors cursor-pointer"
+            >
+              取消
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                disabled={items.length === 0 || isGenerating || confirmClearAll}
+                onClick={enterSelectMode}
+                title={isGenerating ? '当前有翻译任务进行中，请等待完成后操作' : '选择多个项目批量删除'}
+                className="px-2 py-1 rounded-md text-[11.5px] font-medium text-[#3F605C] hover:text-[#078463] hover:bg-emerald-50 transition-colors cursor-pointer disabled:text-[#B1CBC5] disabled:hover:bg-transparent disabled:hover:text-[#B1CBC5] disabled:cursor-not-allowed shrink-0"
+              >
+                批量
+              </button>
+              <button
+                type="button"
+                disabled={items.length === 0 || isGenerating || confirmClearAll}
+                onClick={() => {
+                  setConfirmDeleteId(null);
+                  setConfirmClearAll(true);
+                }}
+                className="px-2 py-1 rounded-md text-[11.5px] font-medium text-[#657E7C] hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer disabled:text-[#B1CBC5] disabled:hover:bg-transparent disabled:hover:text-[#B1CBC5] disabled:cursor-not-allowed shrink-0"
+              >
+                清空
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
       {/* Clear-All Confirmation Banner */}
@@ -118,6 +209,57 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
               className="px-2 py-1 rounded-md bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-medium cursor-pointer"
             >
               确认清空
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Batch Selection Toolbar */}
+      {selectMode && !confirmBatchDelete && items.length > 0 && (
+        <div className="px-3.5 py-2 bg-[#F1FBF7] border-b border-[#B9EBDC] flex items-center justify-between gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={toggleSelectAll}
+            className="text-[11px] font-medium text-[#078463] hover:underline cursor-pointer"
+          >
+            {allSelected ? '取消全选' : '全选'}
+          </button>
+          <div className="flex items-center gap-1.5">
+            <span className="text-[11px] text-[#657E7C] tabular-nums">已选 {selectedCount}</span>
+            <button
+              type="button"
+              disabled={selectedCount === 0}
+              onClick={() => setConfirmBatchDelete(true)}
+              className="px-2 py-1 rounded-md bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-medium cursor-pointer transition-colors disabled:bg-[#E5BFC4] disabled:cursor-not-allowed"
+            >
+              删除
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Batch Delete Confirmation Banner */}
+      {selectMode && confirmBatchDelete && items.length > 0 && (
+        <div className="px-3.5 py-2.5 bg-rose-50 border-b border-rose-200/80 space-y-2 shrink-0">
+          <p className="text-[11.5px] font-medium text-rose-800 leading-snug">
+            确认删除所选 {selectedCount} 条本地历史？删除后无法恢复。
+            {selectedIncludesActive && '其中包含当前打开的项目，删除后工作区会同时清空。'}
+          </p>
+          <div className="flex items-center justify-end gap-1.5">
+            <button
+              type="button"
+              onClick={() => setConfirmBatchDelete(false)}
+              className="px-2 py-1 rounded-md border border-rose-200 bg-white hover:bg-rose-100/60 text-[#355551] text-[11px] font-medium cursor-pointer"
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              disabled={selectedCount === 0}
+              onClick={handleConfirmBatchDelete}
+              className="px-2 py-1 rounded-md bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-medium cursor-pointer disabled:bg-[#E5BFC4] disabled:cursor-not-allowed"
+            >
+              确认删除
             </button>
           </div>
         </div>
@@ -189,6 +331,7 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
           items.map((task) => {
             const isActive = activeTaskId === task.id;
             const isConfirmingDelete = confirmDeleteId === task.id;
+            const isSelected = selectMode && selectedIds.has(task.id);
             const resultCount = task.results?.length || 0;
             const successCount = (task.results || []).filter(
               (r) => !r.status || r.status === 'success'
@@ -199,28 +342,53 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
               <div
                 key={task.id}
                 onClick={() => {
-                  if (isGenerating || isConfirmingDelete) return;
+                  if (isGenerating) return;
+                  if (selectMode) {
+                    if (!confirmBatchDelete) toggleSelected(task.id);
+                    return;
+                  }
+                  if (isConfirmingDelete) return;
                   onSelectTask(task);
                 }}
-                role="button"
+                role={selectMode ? 'checkbox' : 'button'}
+                aria-checked={selectMode ? isSelected : undefined}
+                aria-label={selectMode ? `${isSelected ? '取消选择' : '选择'}项目：${task.sourceName}` : undefined}
                 tabIndex={0}
                 onKeyDown={(e) => {
-                  if ((e.key === 'Enter' || e.key === ' ') && !isGenerating && !isConfirmingDelete) {
+                  if (e.key !== 'Enter' && e.key !== ' ') return;
+                  if (isGenerating) return;
+                  if (selectMode) {
                     e.preventDefault();
-                    onSelectTask(task);
+                    if (!confirmBatchDelete) toggleSelected(task.id);
+                    return;
                   }
+                  if (isConfirmingDelete) return;
+                  e.preventDefault();
+                  onSelectTask(task);
                 }}
                 title={
                   isGenerating
                     ? '当前有翻译任务进行中，请等待完成后切换'
-                    : `打开项目：${task.sourceName}`
+                    : selectMode
+                      ? isSelected
+                        ? '点击取消选择'
+                        : '点击选择该项目'
+                      : `打开项目：${task.sourceName}`
                 }
                 className={`group relative p-2.5 rounded-xl border transition-all ${
-                  isGenerating ? 'cursor-not-allowed opacity-75' : 'cursor-pointer'
+                  selectMode
+                    ? confirmBatchDelete
+                      ? 'cursor-default'
+                      : 'cursor-pointer'
+                    : isGenerating
+                      ? 'cursor-not-allowed opacity-75'
+                      : 'cursor-pointer'
                 } ${
-                  isActive
-                    ? 'border-[#88DFC3] bg-gradient-to-br from-[#ECFCF5] to-white shadow-[0_10px_24px_-20px_rgba(8,132,99,0.45)]'
-                    : 'border-[#E3F0EC] bg-[#F9FCFB] hover:bg-white hover:border-[#B9DED4] hover:shadow-[0_8px_20px_-18px_rgba(8,132,99,0.35)]'
+                  isSelected
+                    ? 'border-[#4ACBA4] bg-[#ECFCF5] shadow-[0_10px_24px_-20px_rgba(8,132,99,0.45)]'
+                    : isActive
+                      ? 'border-[#88DFC3] bg-gradient-to-br from-[#ECFCF5] to-white shadow-[0_10px_24px_-20px_rgba(8,132,99,0.45)]'
+                      : 'border-[#E3F0EC] bg-[#F9FCFB] hover:bg-white hover:border-[#B9DED4] hover:shadow-[0_8px_20px_-18px_rgba(8,132,99,0.35)]'
                 }`}
               >
                 {/* Active left indicator bar */}
@@ -271,20 +439,33 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
                         </span>
                       </div>
 
-                      {!isConfirmingDelete && (
-                        <button
-                          type="button"
-                          disabled={isGenerating}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setConfirmClearAll(false);
-                            setConfirmDeleteId(task.id);
-                          }}
-                          title="删除项目"
-                          className="p-1 -mr-1 -mt-0.5 rounded-md text-[#8DA7A4] hover:text-rose-600 hover:bg-rose-50 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity cursor-pointer shrink-0 disabled:hidden"
+                      {selectMode ? (
+                        <span
+                          aria-hidden="true"
+                          className={`mt-0.5 w-4 h-4 rounded-[5px] border flex items-center justify-center shrink-0 transition-colors ${
+                            isSelected
+                              ? 'bg-[#078463] border-[#078463] text-white'
+                              : 'bg-white border-[#A9CDD2] text-transparent'
+                          }`}
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                          <Check className="w-3 h-3" strokeWidth={3} />
+                        </span>
+                      ) : (
+                        !isConfirmingDelete && (
+                          <button
+                            type="button"
+                            disabled={isGenerating}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setConfirmClearAll(false);
+                              setConfirmDeleteId(task.id);
+                            }}
+                            title="删除项目"
+                            className="p-1 -mr-1 -mt-0.5 rounded-md text-[#8DA7A4] hover:text-rose-600 hover:bg-rose-50 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity cursor-pointer shrink-0 disabled:hidden"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )
                       )}
                     </div>
 
@@ -330,9 +511,7 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
                             <span className="text-rose-600 ml-1">({incompleteCount}未成)</span>
                           </span>
                         ) : (
-                          <span>
-                            {resultCount}张 · {task.resolution}
-                          </span>
+                          <span>{resultCount}张</span>
                         )}
                       </span>
                     </div>
@@ -340,7 +519,7 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
                 </div>
 
                 {/* Inline Delete Confirmation */}
-                {isConfirmingDelete && (
+                {!selectMode && isConfirmingDelete && (
                   <div
                     className="mt-2 pt-2 border-t border-rose-100 flex items-center justify-between gap-2"
                     onClick={(e) => e.stopPropagation()}

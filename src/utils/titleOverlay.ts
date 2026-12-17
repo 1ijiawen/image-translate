@@ -1,0 +1,441 @@
+import type {
+  ExportImageFormat,
+  NormalizedBBox,
+  SharedTitleStyle,
+  TextAlign,
+} from '../types';
+import { encodeCanvasByFormat } from './imageResize';
+
+const TITLE_FONT_WEIGHT = 900;
+const TITLE_LINE_HEIGHT_RATIO = 1.12;
+const MAX_TITLE_LINES = 4;
+const RTL_LANG_CODES = new Set(['ar', 'he', 'ur']);
+
+const LANGUAGE_FONT_FAMILY: Record<string, string> = {
+  'zh-CN': 'Noto Sans SC',
+  'zh-TW': 'Noto Sans TC',
+  ja: 'Noto Sans JP',
+  ko: 'Noto Sans KR',
+  hi: 'Noto Sans Devanagari',
+  ar: 'Noto Sans Arabic',
+  ur: 'Noto Sans Arabic',
+  he: 'Noto Sans Hebrew',
+  th: 'Noto Sans Thai',
+  bn: 'Noto Sans Bengali',
+  my: 'Noto Sans Myanmar',
+  km: 'Noto Sans Khmer',
+};
+
+export interface TitleLayoutEntry {
+  key: string;
+  languageCode: string;
+  width: number;
+  height: number;
+  /** Normalized bbox [x0, y0, x1, y1], each 0..1. */
+  bbox: NormalizedBBox;
+  sourceText: string;
+  targetText: string;
+  textColor?: string;
+  textAlign?: TextAlign;
+  sourceDataUri?: string;
+}
+
+export interface TitleOverlayPlan {
+  key: string;
+  languageCode: string;
+  width: number;
+  height: number;
+  bbox: NormalizedBBox;
+  sourceText: string;
+  targetText: string;
+  lines: string[];
+  sourceLineCount: number;
+  style: SharedTitleStyle;
+  textColor: string;
+  textAlign: TextAlign;
+  direction: 'ltr' | 'rtl';
+}
+
+let measureContext: CanvasRenderingContext2D | null = null;
+
+function getMeasureContext(): CanvasRenderingContext2D | null {
+  if (typeof document === 'undefined') return null;
+  if (!measureContext) {
+    const canvas = document.createElement('canvas');
+    measureContext = canvas.getContext('2d');
+  }
+  return measureContext;
+}
+
+function getFontFamily(languageCode: string): string {
+  return LANGUAGE_FONT_FAMILY[languageCode] || 'Noto Sans';
+}
+
+function fontSpec(family: string, px: number): string {
+  return `${TITLE_FONT_WEIGHT} ${px}px "${family}", "Noto Sans", sans-serif`;
+}
+
+function measureWidthAt1000(text: string, family: string): number {
+  const ctx = getMeasureContext();
+  if (!ctx) return text.length * 600;
+  ctx.font = fontSpec(family, 1000);
+  return ctx.measureText(text).width;
+}
+
+async function ensureFontLoaded(family: string, text: string): Promise<boolean> {
+  if (typeof document === 'undefined' || !document.fonts) return false;
+  const spec = fontSpec(family, 100);
+  try {
+    const loaded = await document.fonts.load(spec, text);
+    if (loaded.length > 0) return true;
+    await document.fonts.ready;
+    return document.fonts.check(spec, text);
+  } catch {
+    return false;
+  }
+}
+
+function splitTitleLines(text: string): string[] {
+  return String(text || '')
+    .replace(/\r\n/g, '\n')
+    .trim()
+    .split(/\n+/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+}
+
+function normalizeHexColor(raw?: string): string | undefined {
+  const text = String(raw || '').trim();
+  const short = /^#?([0-9a-f]{3})$/i.exec(text);
+  if (short) {
+    return `#${short[1]
+      .split('')
+      .map((c) => c + c)
+      .join('')
+      .toUpperCase()}`;
+  }
+  const full = /^#?([0-9a-f]{6})$/i.exec(text);
+  if (full) return `#${full[1].toUpperCase()}`;
+  return undefined;
+}
+
+function hasCjkScript(text: string): boolean {
+  return /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uac00-\ud7af]/.test(text);
+}
+
+interface TitleTokens {
+  tokens: string[];
+  separator: string;
+}
+
+function tokenizeTitle(text: string): TitleTokens {
+  const normalized = text.replace(/\r?\n+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!normalized) return { tokens: [], separator: ' ' };
+  // CJK / Thai / Myanmar / Khmer can break between characters; space-based scripts
+  // should only break between words.
+  if (hasCjkScript(normalized) || /[\u0E00-\u0E7F\u1000-\u109F\u1780-\u17FF]/.test(normalized)) {
+    return { tokens: Array.from(normalized.replace(/\s+/g, '')), separator: '' };
+  }
+  return { tokens: normalized.split(' ').filter(Boolean), separator: ' ' };
+}
+
+/**
+ * Reflow the target title into an exact number of lines using balanced line widths.
+ * Only inserts line breaks; never changes/removes/reorders words.
+ */
+function reflowTitleLines(
+  targetText: string,
+  desiredLineCount: number,
+  family: string
+): string[] {
+  const existing = splitTitleLines(targetText);
+  if (existing.length === desiredLineCount) return existing;
+  if (normalizedEmpty(targetText)) return existing;
+
+  const { tokens, separator } = tokenizeTitle(targetText);
+  if (tokens.length === 0) return existing;
+
+  if (desiredLineCount <= 1) {
+    return [tokens.join(separator)];
+  }
+
+  if (tokens.length < desiredLineCount) {
+    // Not enough tokens to form the requested number of non-empty lines without
+    // breaking words apart. Fall back to the translator's lines.
+    return existing.length > 0 ? existing : [tokens.join(separator)];
+  }
+
+  const n = tokens.length;
+  const k = desiredLineCount;
+  const lineCache = new Map<string, number>();
+  const widthOf = (start: number, end: number) => {
+    const key = `${start}:${end}`;
+    const cached = lineCache.get(key);
+    if (cached !== undefined) return cached;
+    const width = measureWidthAt1000(tokens.slice(start, end).join(separator), family);
+    lineCache.set(key, width);
+    return width;
+  };
+
+  const dp: number[][] = Array.from({ length: k + 1 }, () =>
+    new Array<number>(n + 1).fill(Number.POSITIVE_INFINITY)
+  );
+  const previous: number[][] = Array.from({ length: k + 1 }, () =>
+    new Array<number>(n + 1).fill(-1)
+  );
+  dp[0][0] = 0;
+
+  for (let line = 1; line <= k; line++) {
+    for (let end = line; end <= n; end++) {
+      for (let start = line - 1; start < end; start++) {
+        if (!Number.isFinite(dp[line - 1][start])) continue;
+        const width = widthOf(start, end);
+        const cost = dp[line - 1][start] + width * width;
+        if (cost < dp[line][end]) {
+          dp[line][end] = cost;
+          previous[line][end] = start;
+        }
+      }
+    }
+  }
+
+  if (!Number.isFinite(dp[k][n])) {
+    return existing.length > 0 ? existing : [tokens.join(separator)];
+  }
+
+  const lines: string[] = [];
+  let end = n;
+  for (let line = k; line >= 1; line--) {
+    const start = previous[line][end];
+    if (start < 0) return existing.length > 0 ? existing : [tokens.join(separator)];
+    lines.unshift(tokens.slice(start, end).join(separator));
+    end = start;
+  }
+  return lines;
+}
+
+function normalizedEmpty(text: string): boolean {
+  return !text || !text.trim();
+}
+
+function clampBBox(raw: NormalizedBBox): NormalizedBBox | null {
+  if (!Array.isArray(raw) || raw.length !== 4) return null;
+  let [x0, y0, x1, y1] = raw.map((v) => Number(v));
+  if (![x0, y0, x1, y1].every(Number.isFinite)) return null;
+  x0 = Math.max(0, Math.min(1, x0));
+  y0 = Math.max(0, Math.min(1, y0));
+  x1 = Math.max(0, Math.min(1, x1));
+  y1 = Math.max(0, Math.min(1, y1));
+  if (x1 < x0) [x0, x1] = [x1, x0];
+  if (y1 < y0) [y0, y1] = [y1, y0];
+  if (x1 - x0 < 0.02 || y1 - y0 < 0.01) return null;
+  return [x0, y0, x1, y1];
+}
+
+function fitRatioForEntry(entry: TitleLayoutEntry, lines: string[], family: string): number {
+  const width = entry.width;
+  const height = entry.height;
+  if (width <= 0 || height <= 0 || lines.length === 0) return 0.01;
+  const maxLineWidthAt1000 = Math.max(
+    1,
+    ...lines.map((line) => measureWidthAt1000(line, family))
+  );
+  const bboxWidthPx = Math.max(1, (entry.bbox[2] - entry.bbox[0]) * width);
+  const bboxHeightPx = Math.max(1, (entry.bbox[3] - entry.bbox[1]) * height);
+  const byWidth = (bboxWidthPx * 0.96) / (maxLineWidthAt1000 / 1000);
+  const byHeight =
+    (bboxHeightPx * 0.94) / (Math.max(1, lines.length) * TITLE_LINE_HEIGHT_RATIO);
+  const fitPx = Math.min(byWidth, byHeight, width * 0.2);
+  return Math.max(0.008, fitPx / width);
+}
+
+async function resolveTextColor(entry: TitleLayoutEntry): Promise<string> {
+  const given = normalizeHexColor(entry.textColor);
+  if (given) return given;
+  if (!entry.sourceDataUri || typeof document === 'undefined') return '#FFFFFF';
+  try {
+    const img = await loadImage(entry.sourceDataUri);
+    const sampleWidth = 72;
+    const sampleHeight = Math.max(1, Math.round((sampleWidth * entry.height) / Math.max(1, entry.width)));
+    const canvas = document.createElement('canvas');
+    canvas.width = sampleWidth;
+    canvas.height = sampleHeight;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return '#FFFFFF';
+    ctx.drawImage(img, 0, 0, sampleWidth, sampleHeight);
+    const [x0, y0, x1, y1] = entry.bbox;
+    const left = Math.max(0, Math.floor(x0 * sampleWidth));
+    const top = Math.max(0, Math.floor(y0 * sampleHeight));
+    const right = Math.min(sampleWidth, Math.ceil(x1 * sampleWidth));
+    const bottom = Math.min(sampleHeight, Math.ceil(y1 * sampleHeight));
+    const regionWidth = Math.max(1, right - left);
+    const regionHeight = Math.max(1, bottom - top);
+    const data = ctx.getImageData(left, top, regionWidth, regionHeight).data;
+    let sum = 0;
+    let count = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      const alpha = data[i + 3] / 255;
+      if (alpha < 0.1) continue;
+      // Relative luminance approximation in sRGB space (good enough for contrast choice).
+      sum += (0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]) / 255;
+      count++;
+    }
+    if (count === 0) return '#FFFFFF';
+    return sum / count < 0.56 ? '#FFFFFF' : '#142B2B';
+  } catch {
+    return '#FFFFFF';
+  }
+}
+
+function loadImage(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('图片加载失败'));
+    img.src = src;
+  });
+}
+
+/**
+ * Build deterministic title layouts for one or more entries. Entries sharing a target
+ * language share one computed font size / font family / line height; when a preferred
+ * style is provided (from an existing card), it is reused so retries never drift.
+ */
+export async function planTitleOverlays(
+  entries: TitleLayoutEntry[],
+  options: { preferredStyles?: Record<string, SharedTitleStyle> } = {}
+): Promise<Map<string, TitleOverlayPlan>> {
+  const plans = new Map<string, TitleOverlayPlan>();
+  const groups = new Map<string, TitleLayoutEntry[]>();
+  for (const entry of entries) {
+    if (!entry.key || !entry.languageCode || entry.width <= 0 || entry.height <= 0) continue;
+    if (normalizedEmpty(entry.sourceText) || normalizedEmpty(entry.targetText)) continue;
+    const arr = groups.get(entry.languageCode) || [];
+    arr.push(entry);
+    groups.set(entry.languageCode, arr);
+  }
+
+  for (const [languageCode, group] of groups) {
+    const preferred = options.preferredStyles?.[languageCode];
+    const family = preferred?.fontId || getFontFamily(languageCode);
+    const validEntries: TitleLayoutEntry[] = [];
+    for (const entry of group) {
+      const bbox = clampBBox(entry.bbox);
+      if (!bbox) continue;
+      const loaded = await ensureFontLoaded(family, entry.targetText);
+      if (!loaded) continue;
+      validEntries.push({ ...entry, bbox });
+    }
+    if (validEntries.length === 0) continue;
+
+    const lineMap = new Map<string, { lines: string[]; sourceLineCount: number }>();
+    for (const entry of validEntries) {
+      const sourceLines = splitTitleLines(entry.sourceText);
+      const sourceLineCount = Math.max(1, Math.min(MAX_TITLE_LINES, sourceLines.length || 1));
+      const lines = reflowTitleLines(entry.targetText, sourceLineCount, family);
+      if (lines.length === 0) continue;
+      lineMap.set(entry.key, { lines, sourceLineCount });
+    }
+    if (lineMap.size === 0) continue;
+
+    const usableEntries = validEntries.filter((entry) => lineMap.has(entry.key));
+    const direction: 'ltr' | 'rtl' = RTL_LANG_CODES.has(languageCode) ? 'rtl' : 'ltr';
+
+    let style: SharedTitleStyle;
+    if (
+      preferred &&
+      preferred.fontId === family &&
+      Number.isFinite(preferred.fontSizeRatio) &&
+      preferred.fontSizeRatio > 0
+    ) {
+      style = {
+        ...preferred,
+        fontWeight: preferred.fontWeight || TITLE_FONT_WEIGHT,
+        lineHeightRatio: preferred.lineHeightRatio || TITLE_LINE_HEIGHT_RATIO,
+        direction,
+      };
+    } else {
+      let minRatio = Number.POSITIVE_INFINITY;
+      for (const entry of usableEntries) {
+        const info = lineMap.get(entry.key)!;
+        minRatio = Math.min(minRatio, fitRatioForEntry(entry, info.lines, family));
+      }
+      style = {
+        fontId: family,
+        fontWeight: TITLE_FONT_WEIGHT,
+        fontSizeRatio: Number.isFinite(minRatio) ? minRatio : 0.02,
+        lineHeightRatio: TITLE_LINE_HEIGHT_RATIO,
+        direction,
+      };
+    }
+
+    for (const entry of usableEntries) {
+      const info = lineMap.get(entry.key)!;
+      const textColor = await resolveTextColor(entry);
+      const textAlign: TextAlign =
+        entry.textAlign === 'left' || entry.textAlign === 'right' ? entry.textAlign : 'center';
+      plans.set(entry.key, {
+        key: entry.key,
+        languageCode,
+        width: entry.width,
+        height: entry.height,
+        bbox: entry.bbox,
+        sourceText: entry.sourceText,
+        targetText: entry.targetText,
+        lines: info.lines,
+        sourceLineCount: info.sourceLineCount,
+        style,
+        textColor,
+        textAlign,
+        direction,
+      });
+    }
+  }
+
+  return plans;
+}
+
+/**
+ * Draw the planned headline onto the final aligned image. Only title pixels are changed;
+ * the rest of the Seedream output remains intact.
+ */
+export async function renderTitleOverlayOnImage(
+  outputDataUri: string,
+  plan: TitleOverlayPlan,
+  format: ExportImageFormat = 'png'
+): Promise<string> {
+  const loadedOk = await ensureFontLoaded(plan.style.fontId, plan.lines.join(' '));
+  if (!loadedOk) {
+    throw new Error(`标题字体加载失败：${plan.style.fontId}`);
+  }
+  const img = await loadImage(outputDataUri);
+  const width = img.naturalWidth || plan.width;
+  const height = img.naturalHeight || plan.height;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('无法创建标题叠加画布');
+
+  ctx.drawImage(img, 0, 0, width, height);
+  const fontPx = Math.max(8, plan.style.fontSizeRatio * width);
+  ctx.font = fontSpec(plan.style.fontId, fontPx);
+  ctx.textBaseline = 'middle';
+  ctx.direction = plan.direction;
+  ctx.textAlign = plan.textAlign;
+  ctx.fillStyle = plan.textColor;
+
+  const [x0, y0, x1, y1] = plan.bbox;
+  const centerX = ((x0 + x1) / 2) * width;
+  const centerY = ((y0 + y1) / 2) * height;
+  const anchorX =
+    plan.textAlign === 'left' ? x0 * width : plan.textAlign === 'right' ? x1 * width : centerX;
+  const lineHeight = fontPx * plan.style.lineHeightRatio;
+  const lineCount = plan.lines.length;
+  for (let i = 0; i < lineCount; i++) {
+    const y = centerY + (i - (lineCount - 1) / 2) * lineHeight;
+    ctx.fillText(plan.lines[i], anchorX, y);
+  }
+
+  return encodeCanvasByFormat(canvas, format);
+}

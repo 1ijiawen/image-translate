@@ -413,6 +413,7 @@ app.post('/api/translate-image', async (req, res) => {
       customPrompt = '',
       lockedPlan = null,
       multiImageMode = false,
+      programmaticHeadlineSources = [],
     } = req.body || {};
 
     let resolvedImageDataUri =
@@ -459,6 +460,7 @@ app.post('/api/translate-image', async (req, res) => {
       customPrompt,
       lockedPlan,
       multiImageMode,
+      programmaticHeadlineSources,
     });
 
     const outputDataUri = await resolveOutputDataUri({

@@ -57,6 +57,8 @@ export function stripTaskBlobs(task: HistoryTask): HistoryTask {
       qcIssues: r.qcIssues,
       qcModel: r.qcModel,
       qcDurationMs: r.qcDurationMs,
+      titleStyle: r.titleStyle,
+      titleOverlayApplied: r.titleOverlayApplied,
     })),
   };
 }
@@ -323,14 +325,18 @@ export async function saveHistoryResultAndMeta(
   }
 }
 
-export async function deleteHistoryTask(id: string): Promise<HistoryTask[]> {
+export async function deleteHistoryTasks(ids: string[]): Promise<HistoryTask[]> {
   const db = await openDb();
   try {
-    await deleteTasksAndBlobs(db, [id]);
+    await deleteTasksAndBlobs(db, Array.from(new Set(ids.filter(Boolean))));
     return await readAllSummariesFromDb(db);
   } finally {
     db.close();
   }
+}
+
+export async function deleteHistoryTask(id: string): Promise<HistoryTask[]> {
+  return deleteHistoryTasks([id]);
 }
 
 export async function clearAllHistoryTasks(): Promise<HistoryTask[]> {

@@ -143,7 +143,7 @@ sequenceDiagram
 | `/api/test-vision-model` | `POST` | 探测单个视觉模型开通状态 | 发极小测试请求；返回 `availability` |
 | `/api/extract-texts` | `POST` | VLM 提取图片全部可见文案 | 入参 `visionModel/imageDataUri`；返回 `appContext`、`textItems[]`、`model`、`durationMs` |
 | `/api/translate-texts` | `POST` | LLM 批量意译提取文案 | 入参 `visionModel/items/targetLanguages/customPrompt/appContext/multiImageMode`；返回 `translations`、`model`、`durationMs` |
-| `/api/translate-image` | `POST` | Seedream 锁词重绘单张译图 | 入参 `imageModel/imageDataUri/targetLanguage/resolution/sourceWidth/sourceHeight/matchSourceSize/customPrompt/lockedPlan/multiImageMode`；返回 `outputUrl(Data URI)`、`size`、`requestedSize`、`sizeMode`、`prompt`、`model`、`durationMs` |
+| `/api/translate-image` | `POST` | Seedream 锁词重绘单张译图 | 入参 `imageModel/imageDataUri/targetLanguage/resolution/sourceWidth/sourceHeight/matchSourceSize/customPrompt/lockedPlan/multiImageMode`，以及程序化标题叠加时的可选 `programmaticHeadlineSources`；返回 `outputUrl(Data URI)`、`size`、`requestedSize`、`sizeMode`、`prompt`、`model`、`durationMs` |
 | `/api/inspect-image` | `POST` | VLM 双图对比自动质检译图 | 入参 `visionModel/sourceImageDataUri/outputImageDataUri/targetLanguage/lockedPlan/customPrompt`；返回 `passed`、`summary`、`issues[]`、`model`、`durationMs` |
 
 ---

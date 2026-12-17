@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
+  <title>Image Translate</title>
+  <defs>
+    <linearGradient id="it-fav-bg" x1="60" y1="20" x2="460" y2="500" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#0E3D35"/>
+      <stop offset="0.48" stop-color="#0B4B40"/>
+      <stop offset="1" stop-color="#086455"/>
+    </linearGradient>
+    <radialGradient id="it-fav-glow" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(112 84) rotate(48) scale(360)">
+      <stop offset="0" stop-color="#53D7B2" stop-opacity="0.28"/>
+      <stop offset="1" stop-color="#53D7B2" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="it-fav-bubble" x1="110" y1="88" x2="432" y2="460" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="0.58" stop-color="#EAFFF8"/>
+      <stop offset="1" stop-color="#AEF5DD"/>
+    </linearGradient>
+    <linearGradient id="it-fav-mountain" x1="200" y1="208" x2="286" y2="360" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#0A473E"/>
+      <stop offset="1" stop-color="#0B9D7D"/>
+    </linearGradient>
+    <linearGradient id="it-fav-spark" x1="292" y1="130" x2="372" y2="242" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#0A8C74"/>
+      <stop offset="1" stop-color="#13C39A"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#it-fav-bg)"/>
+  <rect width="512" height="512" rx="112" fill="url(#it-fav-glow)"/>
+  <g transform="translate(256 266) scale(0.88) translate(-256 -266)">
+    <path d="M156 72H356C412 72 456 116 456 172V302C456 358 414 396 358 396H240L152 468C140 478 118 470 124 452L146 396H156C98 396 56 354 56 300V172C56 116 100 72 156 72Z" fill="url(#it-fav-bubble)"/>
+    <path d="M124 334L204 218C210 209 221 209 227 218L288 300L310 276C316 269 325 269 331 276L388 340C394 348 388 358 378 358H136C124 358 117 344 124 334Z" fill="url(#it-fav-mountain)"/>
+    <path d="M324 140C329 164 344 178 368 184C344 190 329 204 324 228C319 204 304 190 280 184C304 178 319 164 324 140Z" fill="url(#it-fav-spark)"/>
+    <path d="M372 126C374 136 379 141 389 143C379 145 374 150 372 160C370 150 365 145 355 143C365 141 370 136 372 126Z" fill="#0EA98A"/>
+  </g>
+</svg>

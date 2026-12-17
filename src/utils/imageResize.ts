@@ -265,7 +265,7 @@ export function inferImageFormatFromSource(
   return 'png';
 }
 
-async function encodeCanvasByFormat(
+export async function encodeCanvasByFormat(
   canvas: HTMLCanvasElement,
   format: ExportImageFormat = 'png'
 ): Promise<string> {

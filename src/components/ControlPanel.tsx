@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   X,
   Loader2,
@@ -11,6 +12,7 @@ import {
   Lock,
   ChevronDown,
   Check,
+  CircleHelp,
 } from 'lucide-react';
 import type {
   CardEditConfig,
@@ -81,6 +83,8 @@ interface ControlPanelProps {
   onReviewCopyBeforeRenderChange: (val: boolean) => void;
   autoQcAfterRender: boolean;
   onAutoQcAfterRenderChange: (val: boolean) => void;
+  programmaticTitle: boolean;
+  onProgrammaticTitleChange: (val: boolean) => void;
   matchSourceSize: boolean;
   onMatchSourceSizeChange: (val: boolean) => void;
   sizeFitMode: SizeFitMode;
@@ -104,6 +108,99 @@ const TIER_PIXEL_CAP: Record<ResolutionTier, number> = {
 const CUSTOM_PROMPT_LINE_HEIGHT = 20;
 const CUSTOM_PROMPT_MIN_HEIGHT = CUSTOM_PROMPT_LINE_HEIGHT * 3;
 const CUSTOM_PROMPT_MAX_HEIGHT = CUSTOM_PROMPT_LINE_HEIGHT * 5;
+const VLM_REVIEW_HELP_TEXT =
+  '开启后，生图前会先调用视觉分析模型识别图中的全部文案并意译，弹出「核对译文」让你逐条修改、确认，再按锁定的译文重绘，减少漏译和错译。适合需要精确控制文案的多语言图片：海报、Banner、商品图、社媒图片、应用截图等。关闭后直接交给生图模型识图重绘，速度更快，但可控性较低。（需已配置视觉分析模型）';
+const TITLE_OVERLAY_HELP_TEXT =
+  '开启后，同一种目标语言的所有图片标题会使用同一款内置字体，并统一字号比例与行高，由程序按原图标题区域位置、原文行数与对齐方式精准叠加到最终成图上，避免套图标题字体或字号不一致。适合多图批量、且要求整套图标题风格统一的场景。默认开启，可手动关闭；仅在多图模式并开启「生成前 VLM 锁词与核对」时显示；若标题带彩色胶囊、描边、渐变、阴影或内嵌图标，或视觉分析模型未返回标题位置，该图会自动回退给 Seedream 重绘。关闭后标题按普通提示词方案重绘。';
+
+const CUSTOM_PROMPT_PRESETS: Array<{ id: string; label: string; text: string }> = [
+  {
+    id: 'unified-set-title',
+    label: '标题规范',
+    text: '所有图片的标题译文必须保持原文的行数，不能减少或增多；标题需要居中显示，各行分别水平居中。',
+  },
+  {
+    id: 'concise-copy',
+    label: '文案简短',
+    text: '译文尽量简短，使用目标语言里最常用、地道的短词，完整容纳在原文字区域内，不溢出、不遮挡邻近元素。',
+  },
+  {
+    id: 'keep-brand',
+    label: '品牌词保留',
+    text: '品牌名、产品名、平台名、人名、网址、数字与价格保持原文不变，不要翻译或改写。',
+  },
+  {
+    id: 'translate-all',
+    label: '全部文案都翻译',
+    text: '图中所有清晰可读的文字都要完整翻译，包括按钮、标签、卡片与说明小字，不要跳过或保留原文。',
+  },
+];
+
+/** 小问号 + 悬浮/聚焦提示（渲染到 body，避免被面板的滚动/裁剪区域截断）。 */
+const HelpTooltip: React.FC<{ text: string; label: string }> = ({ text, label }) => {
+  const [position, setPosition] = useState<{
+    left: number;
+    top: number;
+    width: number;
+  } | null>(null);
+
+  const show = (el: HTMLElement) => {
+    const rect = el.getBoundingClientRect();
+    const width = Math.min(300, window.innerWidth - 16);
+    setPosition({
+      left: Math.max(8, Math.min(rect.left + rect.width / 2 - width / 2, window.innerWidth - width - 8)),
+      top: rect.bottom + 8,
+      width,
+    });
+  };
+
+  useEffect(() => {
+    if (!position) return;
+    const hide = () => setPosition(null);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') hide();
+    };
+    window.addEventListener('scroll', hide, true);
+    window.addEventListener('resize', hide);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('scroll', hide, true);
+      window.removeEventListener('resize', hide);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [position]);
+
+  return (
+    <>
+      <button
+        type="button"
+        aria-label={label}
+        onMouseEnter={(e) => show(e.currentTarget)}
+        onMouseLeave={() => setPosition(null)}
+        onFocus={(e) => show(e.currentTarget)}
+        onBlur={() => setPosition(null)}
+        onClick={(e) => {
+          e.stopPropagation();
+          show(e.currentTarget);
+        }}
+        className="inline-flex items-center justify-center shrink-0 rounded-full text-[#8DA7A4] hover:text-[#078463] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4ACBA4]/50 cursor-help transition-colors"
+      >
+        <CircleHelp className="w-3.5 h-3.5" />
+      </button>
+      {position &&
+        createPortal(
+          <div
+            role="tooltip"
+            style={{ left: position.left, top: position.top, width: position.width }}
+            className="pointer-events-none fixed z-[100] rounded-xl border border-[#2F5E55] bg-[#142B2B] px-3 py-2.5 text-[11.5px] leading-relaxed text-white shadow-2xl"
+          >
+            {text}
+          </div>,
+          document.body
+        )}
+    </>
+  );
+};
 
 export const ControlPanel: React.FC<ControlPanelProps> = ({
   fileInputRef,
@@ -146,6 +243,8 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
   onReviewCopyBeforeRenderChange,
   autoQcAfterRender,
   onAutoQcAfterRenderChange,
+  programmaticTitle,
+  onProgrammaticTitleChange,
   matchSourceSize,
   onMatchSourceSizeChange,
   sizeFitMode,
@@ -279,6 +378,24 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
 
   const handleClearCustomPrompt = () => {
     handleEffectiveCustomPromptChange('');
+  };
+
+  const handleToggleCustomPromptPreset = (presetText: string) => {
+    const current = effectiveCustomPrompt;
+    if (current.includes(presetText)) {
+      const next = current
+        .split(presetText)
+        .join('')
+        .replace(/\n{2,}/g, '\n')
+        .replace(/^\n+|\n+$/g, '')
+        .trimEnd();
+      handleEffectiveCustomPromptChange(next);
+      return;
+    }
+    const trimmed = current.trimEnd();
+    const next = trimmed ? `${trimmed}\n${presetText}` : presetText;
+    if (next.length > MAX_CUSTOM_PROMPT_LENGTH) return;
+    handleEffectiveCustomPromptChange(next);
   };
 
   const extraDisplayedLanguages = useMemo(
@@ -957,13 +1074,12 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                 )}
               </div>
 
-              <div className="grid grid-flow-row-dense grid-cols-4 gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
                 {PRIMARY_LANGUAGES.map((lang) => {
                   const selected = selectedLangCodes.includes(lang.code);
                   const generated = generatedLangCodes.includes(lang.code);
                   const disabled = !selected && reachedMaxLang;
                   const label = lang.name.replace('（简体）', '');
-                  const spanTwoColumns = label.length > 4;
                   return (
                     <button
                       key={lang.code}
@@ -975,9 +1091,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                           ? `${lang.name} (${lang.nativeName}) · 已生成，点击可再次选择`
                           : `${lang.name} (${lang.nativeName})`
                       }
-                      className={`relative min-w-0 w-full px-1.5 py-2 rounded-[10px] text-[12px] border transition-all inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap ${
-                        spanTwoColumns ? 'col-span-2' : ''
-                      } ${
+                      className={`relative shrink-0 px-2.5 py-2 rounded-[10px] text-[12px] border transition-all inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap ${
                         selected
                           ? 'border-[#29BE95] bg-[#E9FAF2] text-[#078463] font-semibold shadow-[0_4px_10px_-8px_rgba(8,132,99,0.38)]'
                           : disabled
@@ -993,7 +1107,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                           aria-hidden="true"
                         />
                       )}
-                      <span className="min-w-0 truncate">{label}</span>
+                      <span>{label}</span>
                     </button>
                   );
                 })}
@@ -1001,16 +1115,13 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                 {extraDisplayedLanguages.map((lang) => {
                   const selected = selectedLangCodes.includes(lang.code);
                   const generated = generatedLangCodes.includes(lang.code);
-                  const spanTwoColumns = lang.name.length > 4;
                   return (
                     <button
                       key={lang.code}
                       type="button"
                       onClick={() => onToggleLanguage(lang.code)}
                       title={generated ? `${lang.name} · 已生成` : lang.name}
-                      className={`relative min-w-0 w-full px-1.5 py-2 rounded-[10px] text-[12px] border inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
-                        spanTwoColumns ? 'col-span-2' : ''
-                      } ${
+                      className={`relative shrink-0 px-2.5 py-2 rounded-[10px] text-[12px] border inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
                         selected
                           ? 'border-[#29BE95] bg-[#E9FAF2] text-[#078463] font-semibold shadow-[0_4px_10px_-8px_rgba(8,132,99,0.38)]'
                           : 'border-[#A9E7D0] bg-[#F0FBF6] hover:border-[#39C59C] text-[#1E4340]'
@@ -1022,7 +1133,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                           aria-hidden="true"
                         />
                       )}
-                      <span className="min-w-0 truncate">{lang.name}</span>
+                      <span>{lang.name}</span>
                       {selected && <X className="w-3 h-3 opacity-70 shrink-0" />}
                     </button>
                   );
@@ -1031,7 +1142,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                 <button
                   type="button"
                   onClick={onOpenMoreLanguages}
-                  className="min-w-0 w-full px-1 py-2 rounded-[10px] text-[11.5px] font-medium border border-dashed border-[#A9E7D0] hover:border-[#14B88B] text-[#078463] hover:text-[#056F53] bg-[#F3FCF8] hover:bg-[#E9FAF2] transition-colors cursor-pointer whitespace-nowrap inline-flex items-center justify-center"
+                  className="shrink-0 px-2.5 py-2 rounded-[10px] text-[11.5px] font-medium border border-dashed border-[#A9E7D0] hover:border-[#14B88B] text-[#078463] hover:text-[#056F53] bg-[#F3FCF8] hover:bg-[#E9FAF2] transition-colors cursor-pointer whitespace-nowrap inline-flex items-center justify-center"
                 >
                   + 更多语言
                 </button>
@@ -1302,13 +1413,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                 <div className="text-[12.5px] font-medium text-[#142B2B]">
                   与原图同尺寸输出
                 </div>
-                <div
-                  className={`text-[11px] mt-0.5 ${
-                    effectiveMatchSourceSize
-                      ? 'font-mono tabular-nums text-[#657E7C] truncate'
-                      : 'text-[#657E7C] leading-snug'
-                  }`}
-                >
+                <div className="text-[11px] mt-0.5 text-[#657E7C] leading-snug">
                   {!effectiveMatchSourceSize
                     ? '输出尺寸可能与原图不一致'
                     : !isCardEditMode && isManyToOne && sourceImages.length > 1
@@ -1398,13 +1503,19 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
           <div className="rounded-2xl border border-[#C5ECDE] bg-gradient-to-br from-[#F1FCF7] via-[#F7FCFA] to-white p-3 space-y-2.5 shadow-[0_10px_24px_-24px_rgba(8,132,99,0.3)]">
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0">
-                <div className="text-[12.5px] font-medium text-[#142B2B]">
-                  生成前 VLM 锁词与核对
+                <div className="flex items-center gap-1">
+                  <span className="text-[12.5px] font-medium text-[#142B2B]">
+                    生成前 VLM 锁词与核对
+                  </span>
+                  <HelpTooltip
+                    text={VLM_REVIEW_HELP_TEXT}
+                    label="查看「生成前 VLM 锁词与核对」功能说明"
+                  />
                 </div>
                 <div className="text-[11px] text-[#3F605C] mt-0.5 leading-snug">
                   {effectiveReviewCopy
-                    ? '开启时，先识图意译并弹窗核对'
-                    : '关闭时，跳过识图直出重绘'}
+                    ? '先识图意译并弹窗核对'
+                    : '跳过识图直出重绘'}
                 </div>
               </div>
               <button
@@ -1424,6 +1535,43 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
               </button>
             </div>
 
+            {isManyToOne && sourceImages.length > 1 && effectiveReviewCopy && (
+              <div className="ml-1 pl-3 border-l-2 border-[#A9E7D0] flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1">
+                    <span className="text-[12px] font-medium text-[#142B2B]">
+                      标题单独处理
+                    </span>
+                    <HelpTooltip
+                      text={TITLE_OVERLAY_HELP_TEXT}
+                      label="查看「标题单独处理」功能说明"
+                    />
+                  </div>
+                  <div className="text-[11px] text-[#3F605C] mt-0.5 leading-snug">
+                    同语种共用一款字体与一个字号
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={programmaticTitle}
+                  aria-label="标题单独处理"
+                  onClick={() => onProgrammaticTitleChange(!programmaticTitle)}
+                  className={`relative inline-flex h-5 w-9 shrink-0 rounded-full border-2 border-transparent transition-colors cursor-pointer ${
+                    programmaticTitle
+                      ? 'bg-gradient-to-r from-emerald-400 to-emerald-500 shadow-[0_3px_8px_-4px_rgba(16,185,129,0.55)]'
+                      : 'bg-[#C4DBD5]'
+                  }`}
+                >
+                  <span
+                    className={`pointer-events-none inline-block h-4 w-4 rounded-full bg-white shadow-xs transform transition-transform ${
+                      programmaticTitle ? 'translate-x-4' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+              </div>
+            )}
+
             <div className="pt-2 border-t border-[#A9E7D0]/60 flex items-center justify-between gap-2">
               <div className="min-w-0">
                 <div className="text-[12.5px] font-medium text-[#142B2B]">
@@ -1431,8 +1579,8 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                 </div>
                 <div className="text-[11px] text-[#3F605C] mt-0.5 leading-snug">
                   {effectiveAutoQc
-                    ? '开启时，出图后自动轻检硬伤'
-                    : '关闭时，出图后不进行质检'}
+                    ? '出图后自动进行轻量检测'
+                    : '出图后不进行质检'}
                 </div>
               </div>
               <button
@@ -1451,6 +1599,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                 />
               </button>
             </div>
+
           </div>
         </section>
 
@@ -1488,6 +1637,47 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                   清空
                 </button>
               )}
+            </div>
+          </div>
+
+          <div className="mb-2">
+            <div className="mb-1.5 flex items-center gap-1.5 text-[10.5px] font-medium text-[#657E7C]">
+              <span>快捷增强</span>
+              <span className="font-normal text-[#8DA7A4]">点击填入补充要求，可叠加；再次点击取消</span>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {CUSTOM_PROMPT_PRESETS.map((preset) => {
+                const active = effectiveCustomPrompt.includes(preset.text);
+                const trimmedLength = effectiveCustomPrompt.trimEnd().length;
+                const overflow =
+                  !active &&
+                  (trimmedLength ? trimmedLength + 1 : 0) + preset.text.length >
+                    MAX_CUSTOM_PROMPT_LENGTH;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    aria-pressed={active}
+                    disabled={overflow}
+                    onClick={() => handleToggleCustomPromptPreset(preset.text)}
+                    title={
+                      overflow
+                        ? `已达到 ${MAX_CUSTOM_PROMPT_LENGTH} 字上限，请先删减补充要求`
+                        : preset.text
+                    }
+                    className={`inline-flex items-center gap-1 rounded-full border px-2 py-1 text-[11px] font-medium transition-colors ${
+                      active
+                        ? 'border-[#4ACBA4] bg-[#E9FBF5] text-[#078463] cursor-pointer'
+                        : overflow
+                          ? 'border-[#E5EEEC] bg-[#F5F9F8] text-[#9DB3AF] cursor-not-allowed'
+                          : 'border-[#DCECE8] bg-white text-[#3F605C] hover:border-[#79DDBD] hover:bg-[#F1FCF7] hover:text-[#078463] cursor-pointer'
+                    }`}
+                  >
+                    {active ? <Check className="w-3 h-3 shrink-0" /> : <Plus className="w-3 h-3 shrink-0" />}
+                    <span>{preset.label}</span>
+                  </button>
+                );
+              })}
             </div>
           </div>
 

@@ -6,6 +6,26 @@ export type TranslationMode = 'one-to-many' | 'many-to-one';
 
 export type ExtractedTextRole = 'headline' | 'subtitle' | 'callout' | 'ui' | 'other';
 
+/** Horizontal alignment of a text block in the source image. */
+export type TextAlign = 'left' | 'center' | 'right';
+
+/** Normalized bounding box [x0, y0, x1, y1], each value in 0..1 relative to the image. */
+export type NormalizedBBox = [number, number, number, number];
+
+/**
+ * Deterministic title typography shared by every screenshot of the same target language.
+ * Sizes are expressed as ratios so the same design survives different output resolutions.
+ */
+export interface SharedTitleStyle {
+  fontId: string;
+  fontWeight: number;
+  /** Title font size (CSS px) divided by the output image width. */
+  fontSizeRatio: number;
+  /** Baseline-to-baseline advance divided by the font size. */
+  lineHeightRatio: number;
+  direction: 'ltr' | 'rtl';
+}
+
 export interface ExtractedTextItem {
   id: string;
   role: ExtractedTextRole;
@@ -13,6 +33,14 @@ export interface ExtractedTextItem {
   lines: number;
   keepOriginal: boolean;
   reason?: string;
+  /** Headline block geometry returned by the VLM (used by the programmatic title overlay). */
+  bbox?: NormalizedBBox;
+  /** Main text color reported by the VLM, as #RRGGBB. */
+  textColor?: string;
+  /** Horizontal alignment reported by the VLM (used by the headline overlay and redraw prompt). */
+  textAlign?: TextAlign;
+  /** True when the headline uses capsules / strokes / gradients / icons etc. (overlay skips it). */
+  decorated?: boolean;
 }
 
 export interface ImageTextExtraction {
@@ -26,6 +54,10 @@ export interface LockedTranslationPair {
   target: string;
   role: ExtractedTextRole;
   styleNote?: string;
+  bbox?: NormalizedBBox;
+  textColor?: string;
+  textAlign?: TextAlign;
+  decorated?: boolean;
 }
 
 export interface LockedTranslationPlan {
@@ -102,6 +134,9 @@ export interface TranslationResultItem {
   qcModel?: string;
   qcDurationMs?: number;
   createdAt: number;
+  /** Shared title style applied when the headline is rendered deterministically (multi-image mode). */
+  titleStyle?: SharedTitleStyle;
+  titleOverlayApplied?: boolean;
 }
 
 export type ModelAvailability = 'available' | 'not_open' | 'unavailable' | 'unknown';
@@ -220,5 +255,7 @@ export interface HistoryTask {
     qcIssues?: string[];
     qcModel?: string;
     qcDurationMs?: number;
+    titleStyle?: SharedTitleStyle;
+    titleOverlayApplied?: boolean;
   }>;
 }
