@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import { X } from 'lucide-react';
 import type {
+  CardEditConfig,
   FineTuningPreset,
   HistoryTask,
   ImageTextExtraction,
@@ -256,8 +257,10 @@ export function App() {
   const [sizeFitMode, setSizeFitMode] = useState<SizeFitMode>('contain-stretch');
   const [countPerPair, setCountPerPair] = useState<number>(1);
   const [customPrompt, setCustomPrompt] = useState<string>('');
-  const [autoConfirmCopyBeforeRender, setAutoConfirmCopyBeforeRender] = useState<boolean>(true);
+  const [reviewCopyBeforeRender, setReviewCopyBeforeRender] = useState<boolean>(false);
   const [autoQcAfterRender, setAutoQcAfterRender] = useState<boolean>(true);
+  const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
+  const [cardEditConfig, setCardEditConfig] = useState<CardEditConfig | null>(null);
   const [copyReviewDialog, setCopyReviewDialog] = useState<{
     session: CopyReviewSession;
     resolve: (result: {
@@ -825,10 +828,15 @@ export function App() {
 
   const handleApplyFineTuningPreset = useCallback(
     (preset: FineTuningPreset) => {
-      setCustomPrompt(sanitizeCustomPrompt(preset.customPrompt));
+      const cleaned = sanitizeCustomPrompt(preset.customPrompt);
+      if (selectedCardId) {
+        setCardEditConfig((prev) => (prev ? { ...prev, customPrompt: cleaned } : prev));
+      } else {
+        setCustomPrompt(cleaned);
+      }
       showToast(`已应用补充要求预设「${preset.name}」`, 'success');
     },
-    [showToast]
+    [selectedCardId, showToast]
   );
 
   const handleSaveFineTuningPreset = useCallback(
@@ -928,11 +936,82 @@ export function App() {
     }
   }, [supportedResolutions, resolution]);
 
+  const selectedCard = useMemo(
+    () => (selectedCardId ? results.find((r) => r.id === selectedCardId) || null : null),
+    [selectedCardId, results]
+  );
+
+  // Clear selection if the selected card no longer exists in results
+  useEffect(() => {
+    if (selectedCardId && !selectedCard) {
+      setSelectedCardId(null);
+      setCardEditConfig(null);
+    }
+  }, [selectedCardId, selectedCard]);
+
+  const cardEditModel = cardEditConfig?.imageModel || effectiveImageModel;
+  const cardSupportedResolutions = useMemo<ResolutionTier[]>(() => {
+    const remoteMatch = remoteModels?.ok
+      ? remoteModels.allModels.find((m) => m.id === cardEditModel)
+      : undefined;
+    if (remoteMatch?.supportedResolutions && remoteMatch.supportedResolutions.length > 0) {
+      return remoteMatch.supportedResolutions;
+    }
+    return inferSupportedResolutions(cardEditModel);
+  }, [cardEditModel, remoteModels]);
+
+  useEffect(() => {
+    if (!cardEditConfig) return;
+    if (!cardSupportedResolutions.includes(cardEditConfig.resolution)) {
+      const nextRes: ResolutionTier = cardSupportedResolutions.includes('1K')
+        ? '1K'
+        : cardSupportedResolutions[0] || '1K';
+      setCardEditConfig((prev) => (prev ? { ...prev, resolution: nextRes } : prev));
+    }
+  }, [cardSupportedResolutions, cardEditConfig]);
+
+  const handleSelectCard = useCallback(
+    (item: TranslationResultItem | null) => {
+      if (!item) {
+        setSelectedCardId(null);
+        setCardEditConfig(null);
+        return;
+      }
+      if (item.status === 'loading' || item.status === 'queued') return;
+      if (item.id === selectedCardId) {
+        setSelectedCardId(null);
+        setCardEditConfig(null);
+        return;
+      }
+      setSelectedCardId(item.id);
+      setCardEditConfig({
+        imageModel: item.model || effectiveImageModel,
+        resolution: item.resolution,
+        matchSourceSize: item.matchSourceSize ?? true,
+        sizeFitMode: item.sizeFitMode ?? 'contain-stretch',
+        customPrompt: item.customPrompt ?? '',
+        reviewCopyBeforeRender,
+        autoQcAfterRender,
+      });
+    },
+    [selectedCardId, effectiveImageModel, reviewCopyBeforeRender, autoQcAfterRender]
+  );
+
+  const handleClearSelectedCard = useCallback(() => {
+    setSelectedCardId(null);
+    setCardEditConfig(null);
+  }, []);
+
+  const handleUpdateCardEditConfig = useCallback((patch: Partial<CardEditConfig>) => {
+    setCardEditConfig((prev) => (prev ? { ...prev, ...patch } : prev));
+  }, []);
+
   const prepareSmartLockedPlans = useCallback(
     async (
       itemsToRun: TranslationResultItem[],
       allowInteractiveReview = false,
-      customPromptOverride?: string
+      customPromptOverride?: string,
+      forceInteractiveReview = false
     ): Promise<Map<string, LockedTranslationPlan> | null> => {
       const plans = new Map<string, LockedTranslationPlan>();
       if (!effectiveVisionModel || itemsToRun.length === 0) return plans;
@@ -1127,8 +1206,12 @@ export function App() {
         }
       };
 
-      // Interactive pre-render copy review (optional; autoConfirmCopyBeforeRender is ON by default)
-      if (allowInteractiveReview && !autoConfirmCopyBeforeRender && textItemsToTranslate.length > 0) {
+      // Optional interactive pre-render copy review (OFF by default: direct fast image-to-image localization)
+      if (
+        allowInteractiveReview &&
+        (forceInteractiveReview || reviewCopyBeforeRender) &&
+        textItemsToTranslate.length > 0
+      ) {
         setProgressText('正在等待核对译文');
         const reviewResult = await new Promise<{
           plans: Map<string, LockedTranslationPlan> | null;
@@ -1214,7 +1297,7 @@ export function App() {
       settings.apiKey,
       settings.baseUrl,
       customPrompt,
-      autoConfirmCopyBeforeRender,
+      reviewCopyBeforeRender,
       showToast,
       ensureSourceRef,
     ]
@@ -1456,9 +1539,9 @@ export function App() {
       try {
         const [srcForQc, outForQc] = await Promise.all([
           item.sourceDataUri
-            ? createQcInspectionDataUri(item.sourceDataUri, 960)
+            ? createQcInspectionDataUri(item.sourceDataUri, 1280)
             : Promise.resolve(''),
-          createQcInspectionDataUri(item.outputUrl, 1024),
+          createQcInspectionDataUri(item.outputUrl, 1536),
         ]);
         const res = await fetch('/api/inspect-image', {
           method: 'POST',
@@ -1493,7 +1576,7 @@ export function App() {
           qcIssues: passed ? [] : issues,
           qcModel: String(parsed?.model || effectiveVisionModel),
           qcDurationMs: Number(parsed?.durationMs) || Date.now() - startedAt,
-          excluded: passed ? Boolean(item.excluded) : true,
+          excluded: false,
         };
         if (expectedEpoch === undefined || workspaceEpochRef.current === expectedEpoch) {
           commitResults((prev) => prev.map((r) => (r.id === item.id ? inspected : r)));
@@ -1754,37 +1837,39 @@ export function App() {
       let lockedPlans: Map<string, LockedTranslationPlan> | null = null;
       const lockedPlansByItemId = new Map<string, LockedTranslationPlan>();
       try {
-        if (useItemSnapshot) {
-          // Group retry items by their own frozen customPrompt snapshot so right panel edits never leak in
-          const groups = new Map<string, TranslationResultItem[]>();
-          for (const it of itemsToRun) {
-            const promptSnap = it.customPrompt ?? '';
-            const arr = groups.get(promptSnap) || [];
-            arr.push(it);
-            groups.set(promptSnap, arr);
-          }
-          lockedPlans = new Map<string, LockedTranslationPlan>();
-          for (const [promptSnap, groupItems] of groups.entries()) {
-            const groupPlans = await prepareSmartLockedPlans(groupItems, false, promptSnap);
-            if (groupPlans) {
-              for (const it of groupItems) {
-                const plan = groupPlans.get(`${it.sourceImageId}::${it.language.code}`);
-                if (plan) {
-                  lockedPlansByItemId.set(it.id, plan);
-                  lockedPlans.set(`${it.sourceImageId}::${it.language.code}`, plan);
+        if (reviewCopyBeforeRender) {
+          if (useItemSnapshot) {
+            // Group retry items by their own frozen customPrompt snapshot so right panel edits never leak in
+            const groups = new Map<string, TranslationResultItem[]>();
+            for (const it of itemsToRun) {
+              const promptSnap = it.customPrompt ?? '';
+              const arr = groups.get(promptSnap) || [];
+              arr.push(it);
+              groups.set(promptSnap, arr);
+            }
+            lockedPlans = new Map<string, LockedTranslationPlan>();
+            for (const [promptSnap, groupItems] of groups.entries()) {
+              const groupPlans = await prepareSmartLockedPlans(groupItems, false, promptSnap);
+              if (groupPlans) {
+                for (const it of groupItems) {
+                  const plan = groupPlans.get(`${it.sourceImageId}::${it.language.code}`);
+                  if (plan) {
+                    lockedPlansByItemId.set(it.id, plan);
+                    lockedPlans.set(`${it.sourceImageId}::${it.language.code}`, plan);
+                  }
                 }
               }
             }
-          }
-        } else {
-          lockedPlans = await prepareSmartLockedPlans(itemsToRun, progressVerb === '正在生成');
-          if (lockedPlans === null) {
-            // User cancelled in CopyReviewModal before rendering: remove newly queued items cleanly
-            const queuedIdSet = new Set(itemsToRun.map((it) => it.id));
-            commitResults((prev) => prev.filter((r) => !queuedIdSet.has(r.id)));
-            setIsGenerating(false);
-            setProgressText('');
-            return [];
+          } else {
+            lockedPlans = await prepareSmartLockedPlans(itemsToRun, progressVerb === '正在生成');
+            if (lockedPlans === null) {
+              // User cancelled in CopyReviewModal before rendering: remove newly queued items cleanly
+              const queuedIdSet = new Set(itemsToRun.map((it) => it.id));
+              commitResults((prev) => prev.filter((r) => !queuedIdSet.has(r.id)));
+              setIsGenerating(false);
+              setProgressText('');
+              return [];
+            }
           }
         }
         await prewarmSourceRefsPromise;
@@ -1875,7 +1960,7 @@ export function App() {
                 workspaceEpochRef.current === batchEpoch
               ) {
                 showToast(
-                  `后台 AI 质检完成：${qcFailedInPool} 张未通过已自动置灰`,
+                  `后台 AI 质检完成：${qcFailedInPool} 张存在质检提示，请留意卡片标注`,
                   'info'
                 );
               }
@@ -1945,6 +2030,7 @@ export function App() {
     [
       settings.concurrency,
       autoQcAfterRender,
+      reviewCopyBeforeRender,
       effectiveVisionModel,
       prepareSmartLockedPlans,
       translateSingleItem,
@@ -1973,8 +2059,8 @@ export function App() {
       return;
     }
 
-    if (!effectiveVisionModel) {
-      showToast('请先在「设置 → 视觉分析模型」中选择已开通的豆包视觉模型', 'error');
+    if (reviewCopyBeforeRender && !effectiveVisionModel) {
+      showToast('已开启「生成前 VLM 锁词与核对」，请先在「设置 → 视觉分析模型」中选择模型', 'error');
       setShowSettings(true);
       return;
     }
@@ -2072,7 +2158,7 @@ export function App() {
     if (newlySucceeded.length > 0) {
       if (qcFailedCount > 0) {
         showToast(
-          `完成：新增 ${newlySucceeded.length}/${queue.length} 张，其中 ${qcFailedCount} 张未通过 AI 质检已自动置灰`,
+          `完成：新增 ${newlySucceeded.length}/${queue.length} 张，其中 ${qcFailedCount} 张存在 AI 质检提示`,
           'info'
         );
       } else if (qcPendingCount > 0) {
@@ -2133,7 +2219,7 @@ export function App() {
     if (recovered === failedItems.length) {
       if (qcFailedCount > 0) {
         showToast(
-          `失败项已全部重试 (${recovered}/${failedItems.length})，其中 ${qcFailedCount} 张未通过 AI 质检已自动置灰`,
+          `失败项已全部重试 (${recovered}/${failedItems.length})，其中 ${qcFailedCount} 张存在 AI 质检提示`,
           'info'
         );
       } else if (qcPendingCount > 0) {
@@ -2147,7 +2233,7 @@ export function App() {
     } else if (recovered > 0) {
       showToast(
         qcFailedCount > 0
-          ? `重试完成：${recovered}/${failedItems.length} 张成功（${qcFailedCount} 张未通过 AI 质检已置灰）`
+          ? `重试完成：${recovered}/${failedItems.length} 张成功（${qcFailedCount} 张存在 AI 质检提示）`
           : `重试完成：${recovered}/${failedItems.length} 张成功`,
         'info'
       );
@@ -2166,6 +2252,12 @@ export function App() {
 
     const wasError = item.status === 'error';
     const targetModel = wasError ? effectiveImageModel : item.model || effectiveImageModel;
+    if (!targetModel) {
+      showToast('请先在设置中绑定 API Key 并选择图像模型', 'error');
+      setShowSettings(true);
+      return;
+    }
+
     // Strictly reuse this card's frozen generation parameters; never read transient right-panel edits
     const itemCustomPrompt = item.customPrompt ?? '';
     const itemMatchSourceSize = item.matchSourceSize ?? true;
@@ -2182,7 +2274,7 @@ export function App() {
 
     try {
       let plan: LockedTranslationPlan | undefined;
-      if (effectiveVisionModel) {
+      if (reviewCopyBeforeRender && effectiveVisionModel) {
         try {
           const planMap = await prepareSmartLockedPlans([item], false, itemCustomPrompt);
           plan = planMap?.get(`${item.sourceImageId}::${item.language.code}`);
@@ -2243,7 +2335,7 @@ export function App() {
             );
             if (inspected.qcStatus === 'failed') {
               showToast(
-                `「${item.language.name}」已重绘，AI 质检未通过已自动置灰：${inspected.qcSummary || '请查看原因'}`,
+                `「${item.language.name}」已重绘，AI 质检提示：${inspected.qcSummary || '请查看原因'}`,
                 'info'
               );
             } else {
@@ -2260,80 +2352,146 @@ export function App() {
     }
   };
 
-  const handleToggleExcludeItem = async (item: TranslationResultItem) => {
-    if (isGenerating || item.status !== 'success') return;
-    const nextExcluded = !item.excluded;
-    const updatedAll = commitResults((prev) =>
-      prev.map((r) => (r.id === item.id ? { ...r, excluded: nextExcluded } : r))
-    );
-    if (activeTaskId && sourceImages.length > 0) {
-      const existingHistoryItem = historyItems.find((h) => h.id === activeTaskId);
-      const effectiveMode: TranslationMode =
-        mode === 'many-to-one' && sourceImages.length === 1 ? 'one-to-many' : mode;
-      await persistTaskSnapshot(
-        activeTaskId,
-        updatedAll,
-        sourceImages,
-        effectiveMode,
-        existingHistoryItem?.createdAt
-      );
-    }
-  };
-
-  /**
-   * Open a brand-new standalone single-image project pre-loaded with this card's
-   * source image, target language, and frozen settings, then wait for the user
-   * to adjust model or right-panel options and click "开始翻译".
-   */
-  const handleRegenerateInNewProject = (item: TranslationResultItem) => {
-    if (isGenerating) return;
+  const handleRegenerateSelectedCard = async () => {
+    if (isGenerating || !selectedCard || !cardEditConfig) return;
     const hasApiKey = Boolean(settings.apiKey.trim() || hasServerApiKey(serverConfig));
     if (!hasApiKey) {
       setShowSettings(true);
       return;
     }
 
-    const matchedSource = sourceImages.find((s) => s.id === item.sourceImageId);
-    const singleSource: UploadedImage = matchedSource || {
-      id: item.sourceImageId,
-      name: item.sourceImageName,
-      dataUri: item.sourceDataUri,
-      width: item.sourceWidth || activeSourceImage?.width || 0,
-      height: item.sourceHeight || activeSourceImage?.height || 0,
-      sizeBytes: Math.round((item.sourceDataUri.length * 3) / 4),
+    const targetModel = cardEditConfig.imageModel.trim() || effectiveImageModel;
+    if (!targetModel) {
+      showToast('请先在设置中绑定 API Key 并选择图像模型', 'error');
+      setShowSettings(true);
+      return;
+    }
+    if (cardEditConfig.reviewCopyBeforeRender && !effectiveVisionModel) {
+      showToast('已开启「生成前 VLM 锁词与核对」，请先在「设置 → 视觉分析模型」中选择模型', 'error');
+      setShowSettings(true);
+      return;
+    }
+
+    const item = selectedCard;
+    const itemToRun: TranslationResultItem = {
+      ...item,
+      resolution: cardEditConfig.resolution,
+      customPrompt: cardEditConfig.customPrompt,
+      matchSourceSize: cardEditConfig.matchSourceSize,
+      sizeFitMode: cardEditConfig.sizeFitMode,
     };
 
-    const resolvedTier: ResolutionTier = supportedResolutions.includes(item.resolution)
-      ? item.resolution
-      : supportedResolutions.includes('1K')
-        ? '1K'
-        : supportedResolutions[0] || item.resolution;
+    setIsGenerating(true);
+    setProgressText('正在重绘 0/1');
+    commitResults((prev) =>
+      prev.map((r) =>
+        r.id === item.id ? { ...r, status: 'loading' as const, error: undefined } : r
+      )
+    );
 
-    // Create a fresh single-image workspace and wait for the user to click "开始翻译"
-    workspaceEpochRef.current += 1;
-    setMode('one-to-many');
-    setSourceImages([singleSource]);
-    setActivePreviewId(singleSource.id);
-    setActiveTaskId(null);
-    commitResults([]);
-    setSelectedLangCodes([item.language.code]);
-    setResolution(resolvedTier);
-    setCountPerPair(1);
-    setCustomPrompt(item.customPrompt ?? '');
-    if (typeof item.matchSourceSize === 'boolean') {
-      setMatchSourceSize(item.matchSourceSize);
-    }
-    if (item.sizeFitMode === 'contain-stretch' || item.sizeFitMode === 'cover') {
-      setSizeFitMode(item.sizeFitMode);
-    }
-    setInspectedSourceImage(null);
-    setCopyReviewDialog(null);
+    try {
+      let plan: LockedTranslationPlan | undefined;
+      if (cardEditConfig.reviewCopyBeforeRender && effectiveVisionModel) {
+        try {
+          const planMap = await prepareSmartLockedPlans(
+            [itemToRun],
+            true,
+            cardEditConfig.customPrompt,
+            true
+          );
+          if (planMap === null) {
+            commitResults((prev) => prev.map((r) => (r.id === item.id ? item : r)));
+            return;
+          }
+          plan = planMap?.get(`${itemToRun.sourceImageId}::${itemToRun.language.code}`);
+        } catch (err) {
+          const errMsg = err instanceof Error ? err.message : 'VLM 文案分析失败';
+          const failed: TranslationResultItem = {
+            ...itemToRun,
+            status: 'error',
+            error: errMsg,
+          };
+          commitResults((prev) => prev.map((r) => (r.id === item.id ? failed : r)));
+          showToast(errMsg, 'error');
+          return;
+        }
+      }
 
-    showToast('已新建单图项目，可调整模型或配置后点击「开始翻译」', 'info');
+      setProgressText('正在重绘 0/1');
+      const shouldRunQc = cardEditConfig.autoQcAfterRender && Boolean(effectiveVisionModel);
+      const done = await translateSingleItem(itemToRun, targetModel, plan, {
+        customPromptOverride: cardEditConfig.customPrompt,
+        matchSourceSizeOverride: cardEditConfig.matchSourceSize,
+        sizeFitModeOverride: cardEditConfig.sizeFitMode,
+        markQcPending: shouldRunQc,
+      });
+
+      if (sourceImages.length > 0) {
+        const taskId = activeTaskId || `task_${Date.now()}`;
+        if (!activeTaskId) setActiveTaskId(taskId);
+        const existingHistoryItem = historyItems.find((h) => h.id === taskId);
+        const effectiveMode: TranslationMode =
+          mode === 'many-to-one' && sourceImages.length === 1 ? 'one-to-many' : mode;
+        if (effectiveMode !== mode) {
+          setMode(effectiveMode);
+        }
+        const updatedAfterGen = commitResults((prev) =>
+          prev.map((r) => (r.id === item.id ? done : r))
+        );
+        await persistSingleResult(
+          taskId,
+          done,
+          updatedAfterGen,
+          sourceImages,
+          effectiveMode,
+          existingHistoryItem?.createdAt
+        );
+        if (done.status === 'success') {
+          setCardEditConfig((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  imageModel: done.model || targetModel,
+                  resolution: done.resolution,
+                }
+              : prev
+          );
+          if (shouldRunQc && done.outputUrl) {
+            setProgressText('正在 AI 质检 0/1');
+            const inspected = await inspectSingleItem(done, plan, cardEditConfig.customPrompt);
+            const updatedAfterQc = commitResults((prev) =>
+              prev.map((r) => (r.id === item.id ? inspected : r))
+            );
+            await persistTaskSnapshot(
+              taskId,
+              updatedAfterQc,
+              sourceImages,
+              effectiveMode,
+              existingHistoryItem?.createdAt
+            );
+            if (inspected.qcStatus === 'failed') {
+              showToast(
+                `「${item.language.name}」已按新配置重绘覆盖，AI 质检提示：${inspected.qcSummary || '请查看原因'}`,
+                'info'
+              );
+            } else {
+              showToast(`「${item.language.name}」已按新配置重绘并覆盖`, 'success');
+            }
+          } else {
+            showToast(`「${item.language.name}」已按新配置重绘并覆盖`, 'success');
+          }
+        }
+      }
+    } finally {
+      setIsGenerating(false);
+      setProgressText('');
+    }
   };
 
   const resetWorkspace = useCallback(() => {
     workspaceEpochRef.current += 1;
+    setSelectedCardId(null);
+    setCardEditConfig(null);
     setMode('one-to-many');
     setSourceImages([]);
     setActivePreviewId(null);
@@ -2404,6 +2562,8 @@ export function App() {
       restoredSources.length > 1 ? 'many-to-one' : 'one-to-many';
 
     workspaceEpochRef.current += 1;
+    setSelectedCardId(null);
+    setCardEditConfig(null);
     setMode(restoredMode);
     setActiveTaskId(task.id);
     setSourceImages(restoredSources);
@@ -2492,14 +2652,6 @@ export function App() {
       <TopNav
         settings={settings}
         serverConfig={serverConfig}
-        remoteModels={remoteModels}
-        onSelectQuickModel={(modelId) =>
-          handleSaveSettings({
-            ...settings,
-            useCustomModel: false,
-            imageModel: modelId,
-          })
-        }
         onOpenHistory={() => setShowHistory(true)}
         historySidebarOpen={historySidebarOpen}
         onToggleHistorySidebar={() => setHistorySidebarOpen((v) => !v)}
@@ -2536,9 +2688,9 @@ export function App() {
           onSelectFiles={handleSelectFiles}
           onLoadSampleImage={handleLoadSampleImage}
           loadingSampleId={loadingSampleId}
+          selectedCardId={selectedCardId}
+          onSelectCard={handleSelectCard}
           onRetryItem={handleRetryItem}
-          onRegenerateInNewProject={handleRegenerateInNewProject}
-          onToggleExcludeItem={handleToggleExcludeItem}
           onRetryFailed={handleRetryFailed}
           onRemoveSourceImage={handleRemoveSourceImage}
           onTriggerUpload={() => fileInputRef.current?.click()}
@@ -2552,7 +2704,23 @@ export function App() {
           sourceImages={sourceImages}
           activeSourceImage={activeSourceImage}
           hasResults={results.length > 0}
+          hasApiKey={Boolean(settings.apiKey.trim() || activeHasServerKey)}
           activeImageModel={effectiveImageModel}
+          availableImageModels={remoteModels?.ok ? remoteModels.imageModels : []}
+          onSelectImageModel={(modelId) => {
+            handleSaveSettings({
+              ...settings,
+              useCustomModel: false,
+              imageModel: modelId,
+            });
+          }}
+          onOpenSettings={() => setShowSettings(true)}
+          selectedCard={selectedCard}
+          cardEditConfig={cardEditConfig}
+          cardSupportedResolutions={cardSupportedResolutions}
+          onUpdateCardEditConfig={handleUpdateCardEditConfig}
+          onClearSelectedCard={handleClearSelectedCard}
+          onRegenerateSelectedCard={handleRegenerateSelectedCard}
           storageEstimate={storageEstimate}
           onSelectPreviewImage={setActivePreviewId}
           onInspectSourceImage={setInspectedSourceImage}
@@ -2591,8 +2759,8 @@ export function App() {
           resolution={resolution}
           supportedResolutions={supportedResolutions}
           onResolutionChange={setResolution}
-          autoConfirmCopyBeforeRender={autoConfirmCopyBeforeRender}
-          onAutoConfirmCopyBeforeRenderChange={setAutoConfirmCopyBeforeRender}
+          reviewCopyBeforeRender={reviewCopyBeforeRender}
+          onReviewCopyBeforeRenderChange={setReviewCopyBeforeRender}
           autoQcAfterRender={autoQcAfterRender}
           onAutoQcAfterRenderChange={setAutoQcAfterRender}
           matchSourceSize={matchSourceSize}
@@ -2610,7 +2778,9 @@ export function App() {
               open: true,
               mode: 'create',
               editingPreset: null,
-              prefill: prefillCurrent ? { customPrompt } : undefined,
+              prefill: prefillCurrent
+                ? { customPrompt: cardEditConfig ? cardEditConfig.customPrompt : customPrompt }
+                : undefined,
             })
           }
           onOpenEditFineTuningPreset={(preset) =>

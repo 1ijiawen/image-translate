@@ -68,6 +68,16 @@ export interface UploadedImage {
 
 export type QualityCheckStatus = 'pending' | 'passed' | 'failed' | 'error';
 
+export interface CardEditConfig {
+  imageModel: string;
+  resolution: ResolutionTier;
+  matchSourceSize: boolean;
+  sizeFitMode: 'contain-stretch' | 'cover';
+  customPrompt: string;
+  reviewCopyBeforeRender: boolean;
+  autoQcAfterRender: boolean;
+}
+
 export interface TranslationResultItem {
   id: string;
   sourceImageId: string;

@@ -3,7 +3,7 @@ import JSZip from 'jszip';
 import {
   Download,
   RefreshCw,
-  Maximize2,
+  Eye,
   AlertTriangle,
   Loader2,
   X,
@@ -18,10 +18,7 @@ import {
   ZoomOut,
   RotateCcw,
   ChevronDown,
-  Sparkles,
   Folder,
-  Eye,
-  EyeOff,
   ShieldCheck,
   ShieldAlert,
 } from 'lucide-react';
@@ -44,9 +41,9 @@ interface WorkspaceCanvasProps {
   onSelectFiles: (files: FileList | File[], behavior?: 'auto' | 'append') => void;
   onLoadSampleImage: (sample: SampleImageItem) => void;
   loadingSampleId: string | null;
+  selectedCardId: string | null;
+  onSelectCard: (item: TranslationResultItem | null) => void;
   onRetryItem: (item: TranslationResultItem) => void;
-  onRegenerateInNewProject: (item: TranslationResultItem) => void;
-  onToggleExcludeItem: (item: TranslationResultItem) => void;
   onRetryFailed: () => void;
   onRemoveSourceImage: (id?: string) => void;
   onTriggerUpload: () => void;
@@ -103,9 +100,9 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
   onSelectFiles,
   onLoadSampleImage,
   loadingSampleId,
+  selectedCardId,
+  onSelectCard,
   onRetryItem,
-  onRegenerateInNewProject,
-  onToggleExcludeItem,
   onRetryFailed,
   onRemoveSourceImage,
   onTriggerUpload,
@@ -129,35 +126,6 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
   const [zipping, setZipping] = useState(false);
   const [zipMenuOpen, setZipMenuOpen] = useState(false);
   const [stageDragging, setStageDragging] = useState(false);
-  const [modelMenu, setModelMenu] = useState<{
-    key: string;
-    left: number;
-    width: number;
-    top?: number;
-    bottom?: number;
-  } | null>(null);
-
-  const toggleModelMenu = (
-    e: React.MouseEvent<HTMLButtonElement>,
-    key: string,
-    preferCenter = false
-  ) => {
-    e.stopPropagation();
-    if (modelMenu?.key === key) {
-      setModelMenu(null);
-      return;
-    }
-    const rect = e.currentTarget.getBoundingClientRect();
-    const width = Math.min(312, window.innerWidth - 24);
-    const rawLeft = preferCenter ? rect.left + rect.width / 2 - width / 2 : rect.right - width;
-    const left = Math.max(12, Math.min(rawLeft, window.innerWidth - width - 12));
-    const openUpward = rect.top > 260 || window.innerHeight - rect.bottom < 220;
-    setModelMenu(
-      openUpward
-        ? { key, left, width, bottom: window.innerHeight - rect.top + 6 }
-        : { key, left, width, top: rect.bottom + 6 }
-    );
-  };
 
   // Inline zoom & pan state for State 2 (pre-generation source preview)
   const [previewScale, setPreviewScale] = useState(1);
@@ -179,34 +147,20 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
     }
   };
 
-  // ESC closes comparison lightbox
+  // ESC closes comparison lightbox, or clears selected card when lightbox is closed
   useEffect(() => {
-    if (!lightboxItem) return;
+    if (!lightboxItem && !selectedCardId) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setLightboxItem(null);
+      if (e.key !== 'Escape') return;
+      if (lightboxItem) {
+        setLightboxItem(null);
+      } else if (selectedCardId) {
+        onSelectCard(null);
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [lightboxItem]);
-
-  // Close per-card model picker on outside click, scroll, resize, or ESC
-  useEffect(() => {
-    if (!modelMenu) return;
-    const close = () => setModelMenu(null);
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setModelMenu(null);
-    };
-    window.addEventListener('click', close);
-    window.addEventListener('scroll', close, true);
-    window.addEventListener('resize', close);
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.removeEventListener('click', close);
-      window.removeEventListener('scroll', close, true);
-      window.removeEventListener('resize', close);
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [modelMenu]);
+  }, [lightboxItem, selectedCardId, onSelectCard, setLightboxItem]);
 
   // Close zip grouping dropdown on outside click or ESC
   useEffect(() => {
@@ -222,6 +176,13 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
       window.removeEventListener('keydown', onKeyDown);
     };
   }, [zipMenuOpen]);
+
+  const successResults = useMemo(
+    () => results.filter((r) => r.status === 'success' && r.outputUrl),
+    [results]
+  );
+
+  const exportableResults = successResults;
 
   const uniqueSources = useMemo(() => {
     const thumbById = new Map(sourceImages.map((s) => [s.id, s]));
@@ -298,18 +259,6 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
       }))
       .filter((g) => g.items.length > 0);
   }, [uniqueSources, selectedSourceFilter, selectedLangFilter, filteredResults]);
-
-  const successResults = useMemo(
-    () => results.filter((r) => r.status === 'success' && r.outputUrl),
-    [results]
-  );
-
-  const exportableResults = useMemo(
-    () => successResults.filter((r) => !r.excluded),
-    [successResults]
-  );
-
-  const excludedCount = successResults.length - exportableResults.length;
 
   const errorResults = useMemo(
     () => results.filter((r) => r.status === 'error'),
@@ -674,94 +623,43 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
     );
   }
 
-  const renderRegenerateMenu = (item: TranslationResultItem, menuKey: string) => {
-    if (!modelMenu || modelMenu.key !== menuKey) return null;
-    return (
-      <div
-        onClick={(e) => e.stopPropagation()}
-        style={{
-          left: modelMenu.left,
-          width: modelMenu.width,
-          top: modelMenu.top,
-          bottom: modelMenu.bottom,
-        }}
-        className="fixed rounded-xl bg-white border border-[#E2E2DC] shadow-2xl p-1.5 z-50 text-left space-y-1.5"
-      >
-        {/* Option 1: Immediate in-place regenerate */}
-        <button
-          type="button"
-          disabled={isGenerating}
-          onClick={() => {
-            setModelMenu(null);
-            onRetryItem(item);
-          }}
-          className="w-full px-2.5 py-2 rounded-lg bg-[#FAFAF8] hover:bg-teal-50/80 border border-[#EFEFEC] hover:border-[#CBE3DF] flex items-start gap-2 text-left transition-colors disabled:opacity-40 cursor-pointer"
-        >
-          <RefreshCw className="w-3.5 h-3.5 mt-0.5 text-[#0F766E] shrink-0" />
-          <div className="min-w-0 flex-1">
-            <div className="text-[12px] font-semibold text-[#18181B]">立即重新生成</div>
-            <div className="text-[10.5px] text-[#71717A] mt-0.5">
-              严格沿用原参数与原模型原地重绘
-            </div>
-          </div>
-        </button>
-
-        {/* Option 2: Open a brand-new single-image project for flexible regeneration */}
-        <button
-          type="button"
-          disabled={isGenerating}
-          onClick={() => {
-            setModelMenu(null);
-            onRegenerateInNewProject(item);
-          }}
-          className="w-full px-2.5 py-2 rounded-lg bg-white hover:bg-teal-50/80 border border-[#EFEFEC] hover:border-[#CBE3DF] flex items-start gap-2 text-left transition-colors disabled:opacity-40 cursor-pointer"
-        >
-          <Sparkles className="w-3.5 h-3.5 mt-0.5 text-[#0F766E] shrink-0" />
-          <div className="min-w-0 flex-1">
-            <div className="text-[12px] font-semibold text-[#18181B]">新建单图项目重新生成</div>
-            <div className="text-[10.5px] text-[#71717A] mt-0.5">
-              载入原图与语种，可自由调整模型或右侧配置后再开始
-            </div>
-          </div>
-        </button>
-      </div>
-    );
-  };
-
   const renderResultCard = (item: TranslationResultItem) => {
     const exportFileName = buildExportFileName(item);
-    const isExcluded = item.status === 'success' && Boolean(item.excluded);
+    const isSelectable = item.status === 'success' || item.status === 'error';
+    const isSelected = selectedCardId === item.id;
     return (
       <div
         key={item.id}
-        className={`rounded-xl border overflow-hidden flex flex-col transition-all ${
-          isExcluded
-            ? 'bg-[#EFEFEA] border-dashed border-[#C7C7BF]'
-            : 'bg-white border-[#E5E5E0]'
+        onClick={(e) => {
+          e.stopPropagation();
+          if (isSelectable) onSelectCard(item);
+        }}
+        title={isSelectable ? (isSelected ? '点击取消选中' : '点击选中此卡，在右侧修改配置重绘') : undefined}
+        className={`rounded-xl border bg-white overflow-hidden flex flex-col transition-all ${
+          isSelected
+            ? 'border-[#0F766E] ring-2 ring-[#0F766E]/25 shadow-sm'
+            : isSelectable
+              ? 'border-[#E5E5E0] hover:border-[#0F766E]/45 cursor-pointer'
+              : 'border-[#E5E5E0]'
         }`}
       >
         {/* Card Header */}
         <div
           className={`h-10 px-3.5 border-b flex items-center justify-between gap-2 shrink-0 transition-colors ${
-            isExcluded
-              ? 'bg-[#EFEFEA] border-[#E0E0D8]'
-              : 'border-[#EFEFEC]'
+            isSelected ? 'bg-[#F5FAF9]/80 border-[#CBE3DF]' : 'border-[#EFEFEC]'
           }`}
         >
           <div className="flex items-center gap-2 min-w-0">
-            <span
-              className={`text-[12.5px] font-semibold shrink-0 ${
-                isExcluded ? 'text-[#8A8A84] line-through' : 'text-[#18181B]'
-              }`}
-            >
+            {isSelected && (
+              <span className="px-1.5 py-0.5 rounded bg-[#0F766E] text-white text-[10px] font-semibold shrink-0">
+                已选中
+              </span>
+            )}
+            <span className="text-[12.5px] font-semibold text-[#18181B] shrink-0">
               {item.language.name}
             </span>
             {item.language.nativeName && item.language.nativeName !== item.language.name && (
-              <span
-                className={`text-[11px] truncate ${
-                  isExcluded ? 'text-[#A1A1AA]' : 'text-[#71717A]'
-                }`}
-              >
+              <span className="text-[11px] text-[#71717A] truncate">
                 {item.language.nativeName}
               </span>
             )}
@@ -806,11 +704,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
               </span>
             )}
           </div>
-          <div
-            className={`flex items-center gap-1.5 shrink-0 text-[11px] font-mono tabular-nums ${
-              isExcluded ? 'text-[#9A9A94]' : 'text-[#71717A]'
-            }`}
-          >
+          <div className="flex items-center gap-1.5 shrink-0 text-[11px] font-mono tabular-nums text-[#71717A]">
             {item.outputWidth && item.outputHeight ? (
               <span
                 title={
@@ -821,9 +715,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                     ? `已对齐至原图尺寸 ${item.outputWidth}×${item.outputHeight}（模型原始输出 ${item.rawOutputWidth}×${item.rawOutputHeight}）`
                     : `输出尺寸 ${item.outputWidth}×${item.outputHeight}`
                 }
-                className={`px-1.5 py-0.5 rounded font-medium ${
-                  isExcluded ? 'bg-[#E3E3DC] text-[#71717A]' : 'bg-teal-50/80 text-[#0F766E]'
-                }`}
+                className="px-1.5 py-0.5 rounded font-medium bg-teal-50/80 text-[#0F766E]"
               >
                 {item.outputWidth}×{item.outputHeight}
               </span>
@@ -832,31 +724,9 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
             )}
             {item.durationMs && (
               <span className="inline-flex items-center gap-0.5">
-                · <Clock className="w-3 h-3" />
+                <Clock className="w-3 h-3" />
                 {(item.durationMs / 1000).toFixed(1)}s
               </span>
-            )}
-            {item.status === 'success' && (
-              <button
-                type="button"
-                disabled={isGenerating}
-                onClick={() => onToggleExcludeItem(item)}
-                title={isExcluded ? '取消置灰，重新纳入打包下载' : '置灰此卡，打包下载时自动排除'}
-                className={`ml-0.5 h-6 rounded-md font-sans text-[11px] font-medium inline-flex items-center justify-center gap-1 transition-colors disabled:opacity-40 cursor-pointer ${
-                  isExcluded
-                    ? 'px-2 bg-white border border-[#CBE3DF] text-[#0F766E] hover:bg-teal-50'
-                    : 'w-6 text-[#A1A1AA] hover:text-[#18181B] hover:bg-[#F4F4F2]'
-                }`}
-              >
-                {isExcluded ? (
-                  <>
-                    <Eye className="w-3 h-3" />
-                    <span>恢复</span>
-                  </>
-                ) : (
-                  <EyeOff className="w-3.5 h-3.5" />
-                )}
-              </button>
             )}
           </div>
         </div>
@@ -923,7 +793,10 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                     {isModelNotOpen && (
                       <button
                         type="button"
-                        onClick={onOpenSettings}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenSettings();
+                        }}
                         className="px-3 py-1.5 rounded-lg border border-[#E5E5E0] bg-white hover:bg-[#F4F4F2] text-[#18181B] text-[12px] font-medium inline-flex items-center gap-1 cursor-pointer"
                       >
                         <SlidersHorizontal className="w-3 h-3" />
@@ -933,7 +806,10 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                     {isRateLimit && (
                       <button
                         type="button"
-                        onClick={onOpenSettings}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenSettings();
+                        }}
                         className="px-2.5 py-1.5 rounded-lg border border-[#E5E5E0] bg-white hover:bg-[#F4F4F2] text-[#18181B] text-[12px] font-medium inline-flex items-center gap-1 cursor-pointer"
                       >
                         <SlidersHorizontal className="w-3 h-3" />
@@ -943,7 +819,10 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                     <button
                       type="button"
                       disabled={isGenerating}
-                      onClick={() => onRetryItem(item)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onRetryItem(item);
+                      }}
                       title="沿用该卡片原参数重试（仅读取当前设置中的模型）"
                       className="px-3 py-1.5 rounded-lg bg-[#0F766E] hover:bg-[#0D655E] disabled:opacity-40 text-white text-[12px] font-medium inline-flex items-center gap-1 cursor-pointer"
                     >
@@ -956,161 +835,85 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
             })()}
 
           {item.status === 'success' && item.outputUrl && (
-            <div className="relative w-full h-[350px] group flex items-center justify-center p-2">
+            <div className="relative w-full h-[350px] flex items-center justify-center p-2 select-none">
               <img
                 src={item.outputUrl}
                 alt={item.language.name}
                 loading="lazy"
                 decoding="async"
-                onClick={() => {
-                  setShowPromptPanel(false);
-                  setLightboxItem(item);
-                }}
-                className={`max-h-full max-w-full object-contain rounded-lg transition-all cursor-zoom-in ${
-                  isExcluded ? 'grayscale opacity-45' : ''
-                }`}
+                draggable={false}
+                className="max-h-full max-w-full object-contain rounded-lg transition-all"
               />
-              {item.qcStatus === 'pending' && !isExcluded && (
+              {item.qcStatus === 'pending' && (
                 <div className="pointer-events-none absolute top-3 left-3 px-2 py-1 rounded-md bg-white/95 border border-[#CBE3DF] shadow-xs text-[11px] font-medium text-[#0F766E] inline-flex items-center gap-1.5">
                   <Loader2 className="w-3 h-3 animate-spin" />
                   AI 质检中...
                 </div>
               )}
-              {!isExcluded && item.qcStatus === 'failed' && (
+              {item.qcStatus === 'failed' && (
                 <div
                   title={[item.qcSummary, ...(item.qcIssues || [])].filter(Boolean).join('；')}
-                  className="pointer-events-none absolute top-3 left-3 max-w-[calc(100%-24px)] px-2.5 py-1 rounded-md bg-amber-50/95 border border-amber-200 shadow-xs text-[11px] text-amber-900 flex items-center gap-1.5"
+                  className="pointer-events-none absolute top-3 left-3 max-w-[calc(100%-24px)] px-2.5 py-1 rounded-md bg-rose-50/95 border border-rose-200 shadow-xs text-[11px] text-rose-800 flex items-center gap-1.5"
                 >
-                  <ShieldAlert className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                  <ShieldAlert className="w-3.5 h-3.5 text-rose-600 shrink-0" />
                   <span className="truncate">
-                    已恢复导出 · AI 原提示：{item.qcSummary || '存在排版或译文问题'}
+                    {item.qcSummary || 'AI 质检提示可能存在异常'}
                   </span>
                 </div>
-              )}
-              {isExcluded && (
-                <div className="absolute inset-0 bg-[#18181B]/[0.16] backdrop-blur-[1px] flex items-center justify-center p-4">
-                  <div className="bg-white/95 border border-[#D4D4CE] shadow-md rounded-xl px-4 py-3 flex flex-col items-center gap-1.5 text-center max-w-[300px] w-full">
-                    {item.qcStatus === 'failed' ? (
-                      <>
-                        <div className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-rose-700">
-                          <ShieldAlert className="w-4 h-4 text-rose-600 shrink-0" />
-                          <span>AI 质检未通过（已自动置灰）</span>
-                        </div>
-                        {item.qcSummary && (
-                          <p className="text-[11.5px] font-medium text-[#27272A] leading-snug break-words">
-                            {item.qcSummary}
-                          </p>
-                        )}
-                        {item.qcIssues && item.qcIssues.length > 0 && (
-                          <ul className="w-full max-h-20 overflow-y-auto text-left text-[11px] text-rose-800 bg-rose-50/90 border border-rose-200/80 rounded-lg px-2.5 py-1.5 space-y-0.5 leading-snug">
-                            {item.qcIssues.map((issue, idx) => (
-                              <li key={idx} className="break-words">
-                                • {issue}
-                              </li>
-                            ))}
-                          </ul>
-                        )}
-                      </>
-                    ) : (
-                      <>
-                        <div className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-[#3F3F46]">
-                          <EyeOff className="w-4 h-4 text-[#71717A]" />
-                          <span>已排除导出</span>
-                        </div>
-                        <p className="text-[11px] text-[#71717A]">打包下载时将自动跳过</p>
-                        <button
-                          type="button"
-                          disabled={isGenerating}
-                          onClick={() => onToggleExcludeItem(item)}
-                          className="mt-1 px-3 py-1 rounded-lg bg-[#0F766E] hover:bg-[#0D655E] disabled:opacity-40 text-white text-[11.5px] font-medium inline-flex items-center gap-1 transition-colors cursor-pointer"
-                        >
-                          <Eye className="w-3.5 h-3.5" />
-                          <span>恢复导出</span>
-                        </button>
-                      </>
-                    )}
-                  </div>
-                </div>
-              )}
-              {!isExcluded && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowPromptPanel(false);
-                    setLightboxItem(item);
-                  }}
-                  className="absolute bottom-3 right-3 px-2.5 py-1 rounded-lg bg-[#18181B]/80 hover:bg-[#18181B] text-white text-[11.5px] font-medium inline-flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
-                >
-                  <Maximize2 className="w-3 h-3" />
-                  滑块对比
-                </button>
               )}
             </div>
           )}
         </div>
 
         {/* Card Footer */}
-        <div
-          className={`h-11 px-3.5 border-t flex items-center justify-between gap-2 shrink-0 transition-colors ${
-            isExcluded
-              ? 'bg-[#EFEFEA] border-[#E0E0D8]'
-              : 'bg-white border-[#EFEFEC]'
-          }`}
-        >
+        <div className="h-11 px-3.5 border-t border-[#EFEFEC] bg-white flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center min-w-0 flex-1">
             <span
               title={item.model ? `${exportFileName}（模型：${item.model}）` : exportFileName}
-              className={`text-[11.5px] font-mono truncate min-w-0 ${
-                isExcluded ? 'text-[#9A9A94] line-through' : 'text-[#52524E]'
-              }`}
+              className="text-[11.5px] font-mono text-[#52524E] truncate min-w-0"
             >
               {exportFileName}
             </span>
           </div>
-          <div className="flex items-center gap-1 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0">
             {item.status === 'success' && (
               <>
-                <div className="relative">
-                  <button
-                    type="button"
-                    disabled={isGenerating}
-                    onClick={(e) => {
-                      toggleModelMenu(e, `${item.id}:ok`, false);
-                    }}
-                    title="重新生成（立即原地重绘 / 新建单图项目重新生成）"
-                    className="px-2 py-1 rounded-md border border-[#E5E5E0] bg-white hover:bg-[#F4F4F2] disabled:opacity-40 text-[#27272A] text-[11.5px] font-medium inline-flex items-center gap-1 transition-colors cursor-pointer"
-                  >
-                    <RefreshCw className="w-3 h-3 text-[#0F766E]" />
-                    <span>重新生成</span>
-                    <ChevronDown className="w-3 h-3 text-[#71717A]" />
-                  </button>
-                  {renderRegenerateMenu(item, `${item.id}:ok`)}
-                </div>
                 <button
                   type="button"
-                  onClick={() => {
-                    setShowPromptPanel(false);
-                    setLightboxItem(item);
+                  disabled={isGenerating}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onRetryItem(item);
                   }}
-                  className="px-2.5 py-1 rounded-md bg-[#F4F4F2] hover:bg-[#E7E7E2] text-[#27272A] text-[11.5px] font-medium transition-colors cursor-pointer"
+                  title="按原参数重新生成"
+                  aria-label="按原参数重新生成"
+                  className="h-7 w-7 rounded-lg border border-[#E5E5E0] bg-white hover:bg-[#F5FAF9] hover:border-[#99D5CE] hover:text-[#0F766E] active:scale-[0.97] disabled:opacity-40 disabled:pointer-events-none text-[#52524E] shadow-[0_1px_2px_rgba(0,0,0,0.03)] inline-flex items-center justify-center transition-all cursor-pointer"
                 >
-                  对比
+                  <RefreshCw className="w-3.5 h-3.5" />
                 </button>
                 <button
                   type="button"
-                  disabled={isExcluded}
-                  onClick={() => {
-                    if (isExcluded) return;
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setShowPromptPanel(false);
+                    setLightboxItem(item);
+                  }}
+                  title="大图查看与滑块对比"
+                  className="h-7 px-2.5 rounded-lg border border-[#E5E5E0] bg-white hover:bg-[#F4F4F2] hover:border-[#D4D4CE] active:scale-[0.97] text-[#27272A] text-[12px] font-medium shadow-[0_1px_2px_rgba(0,0,0,0.03)] inline-flex items-center gap-1.5 transition-all cursor-pointer"
+                >
+                  <Eye className="w-3.5 h-3.5 text-[#52524E]" />
+                  查看
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
                     handleDownloadSingleImage(item);
                   }}
-                  title={isExcluded ? '已排除导出，请先恢复后再下载' : undefined}
-                  className={`px-2.5 py-1 rounded-md text-[11.5px] font-medium inline-flex items-center gap-1 transition-colors ${
-                    isExcluded
-                      ? 'border border-[#DCDCD5] bg-white/50 text-[#A1A1AA] cursor-not-allowed'
-                      : 'bg-[#18181B] hover:bg-[#27272A] text-white cursor-pointer'
-                  }`}
+                  title="下载翻译结果图片"
+                  className="h-7 px-2.5 rounded-lg bg-[#18181B] hover:bg-[#27272A] active:scale-[0.97] text-white text-[12px] font-medium shadow-[0_1px_2px_rgba(24,24,27,0.16)] inline-flex items-center gap-1.5 transition-all cursor-pointer"
                 >
-                  <Download className="w-3 h-3" />
+                  <Download className="w-3.5 h-3.5" />
                   下载
                 </button>
               </>
@@ -1282,11 +1085,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                 }}
                 aria-expanded={zipMenuOpen}
                 aria-haspopup="menu"
-                title={
-                  excludedCount > 0
-                    ? `将打包 ${exportableResults.length} 张（已排除 ${excludedCount} 张置灰卡片）`
-                    : '选择目录分类方式后打包下载'
-                }
+                title="选择目录分类方式后打包下载"
                 className="h-8 px-3 rounded-lg bg-[#0F766E] hover:bg-[#0D655E] disabled:opacity-40 text-white text-[12.5px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
               >
                 {zipping ? (
@@ -1308,11 +1107,8 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                   onClick={(e) => e.stopPropagation()}
                   className="absolute right-0 top-full mt-1.5 w-64 rounded-xl bg-white border border-[#E2E2DC] shadow-xl p-1.5 z-40"
                 >
-                  <div className="px-2 py-1 text-[10.5px] font-medium text-[#71717A] flex items-center justify-between gap-2">
-                    <span>选择压缩包目录结构</span>
-                    {excludedCount > 0 && (
-                      <span className="text-[10px] text-[#A1A1AA]">已排除 {excludedCount} 张</span>
-                    )}
+                  <div className="px-2 py-1 text-[10.5px] font-medium text-[#71717A]">
+                    选择压缩包目录结构
                   </div>
                   <button
                     type="button"
@@ -1350,7 +1146,12 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
       </div>
 
       {/* Results Grid (grouped by source image when viewing all sources & all languages in multi-image mode) */}
-      <div className="flex-1 overflow-y-auto p-4 xl:p-5 space-y-6">
+      <div
+        onClick={() => {
+          if (selectedCardId) onSelectCard(null);
+        }}
+        className="flex-1 overflow-y-auto p-4 xl:p-5 space-y-6"
+      >
         {groupedBySource ? (
           groupedBySource.map((group, gIdx) => (
             <section key={group.source.id} className="space-y-2.5">
@@ -1412,17 +1213,6 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                 </span>
               </div>
               <div className="flex items-center gap-2 shrink-0">
-                {lightboxItem.excluded && (
-                  <button
-                    type="button"
-                    disabled={isGenerating}
-                    onClick={() => onToggleExcludeItem(lightboxItem)}
-                    className="px-3 py-1.5 rounded-lg bg-[#0F766E] hover:bg-[#0D655E] disabled:opacity-40 text-white text-[12px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Eye className="w-3.5 h-3.5" />
-                    恢复导出
-                  </button>
-                )}
                 <button
                   type="button"
                   onClick={() => setShowPromptPanel((v) => !v)}
@@ -1437,17 +1227,8 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                 </button>
                 <button
                   type="button"
-                  disabled={Boolean(lightboxItem.excluded)}
-                  title={lightboxItem.excluded ? '当前图片已置灰排除，请先恢复导出' : undefined}
-                  onClick={() => {
-                    if (lightboxItem.excluded) return;
-                    handleDownloadSingleImage(lightboxItem);
-                  }}
-                  className={`px-3.5 py-1.5 rounded-lg text-[12px] font-medium inline-flex items-center gap-1.5 ${
-                    lightboxItem.excluded
-                      ? 'bg-[#E5E5DF] text-[#A1A1AA] cursor-not-allowed'
-                      : 'bg-[#18181B] hover:bg-[#27272A] text-white cursor-pointer'
-                  }`}
+                  onClick={() => handleDownloadSingleImage(lightboxItem)}
+                  className="px-3.5 py-1.5 rounded-lg text-[12px] font-medium inline-flex items-center gap-1.5 bg-[#18181B] hover:bg-[#27272A] text-white cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5" />
                   下载原图
