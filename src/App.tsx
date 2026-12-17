@@ -256,8 +256,8 @@ export function App() {
   const [sizeFitMode, setSizeFitMode] = useState<SizeFitMode>('contain-stretch');
   const [countPerPair, setCountPerPair] = useState<number>(1);
   const [customPrompt, setCustomPrompt] = useState<string>('');
-  const [autoConfirmCopyBeforeRender, setAutoConfirmCopyBeforeRender] = useState<boolean>(false);
-  const [autoQcAfterRender, setAutoQcAfterRender] = useState<boolean>(false);
+  const [autoConfirmCopyBeforeRender, setAutoConfirmCopyBeforeRender] = useState<boolean>(true);
+  const [autoQcAfterRender, setAutoQcAfterRender] = useState<boolean>(true);
   const [copyReviewDialog, setCopyReviewDialog] = useState<{
     session: CopyReviewSession;
     resolve: (result: {
@@ -1063,7 +1063,7 @@ export function App() {
         }
       };
 
-      // Interactive pre-render copy review (default when autoConfirmCopyBeforeRender is OFF)
+      // Interactive pre-render copy review (optional; autoConfirmCopyBeforeRender is ON by default)
       if (allowInteractiveReview && !autoConfirmCopyBeforeRender && textItemsToTranslate.length > 0) {
         setProgressText('等待核对译文...');
         const reviewResult = await new Promise<{
