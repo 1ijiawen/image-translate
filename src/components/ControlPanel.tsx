@@ -1162,7 +1162,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
             {isGenerating ? (
               <>
                 <Loader2 className="w-4 h-4 animate-spin" />
-                <span>{progressText || '翻译生成中...'}</span>
+                <span>{progressText || '正在翻译生成'}</span>
               </>
             ) : (
               <>

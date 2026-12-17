@@ -157,7 +157,7 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
                   {isGenerating ? (
                     <>
                       <Loader2 className="w-3 h-3 animate-spin shrink-0" />
-                      <span className="truncate">{progressText || '正在生成...'}</span>
+                      <span className="truncate">{progressText || '正在生成'}</span>
                     </>
                   ) : (
                     <>
@@ -314,7 +314,7 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
                       {isActive && isGenerating ? (
                         <span className="inline-flex items-center gap-1 text-[#0F766E] font-sans font-medium truncate">
                           <Loader2 className="w-3 h-3 animate-spin shrink-0" />
-                          {progressText || '生成中...'}
+                          {progressText || '正在生成'}
                         </span>
                       ) : (
                         <span className="inline-flex items-center gap-1 truncate">

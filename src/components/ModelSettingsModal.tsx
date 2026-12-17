@@ -90,7 +90,7 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
     imageModel: settings.imageModel ?? '',
     visionModel: settings.visionModel ?? '',
   }));
-  const [concurrency, setConcurrency] = useState<number>(settings.concurrency || 2);
+  const [concurrency, setConcurrency] = useState<number>(settings.concurrency || 4);
 
   // Local UI state
   const [showKey, setShowKey] = useState(false);
@@ -409,7 +409,7 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
       visionModel: settings.visionModel ?? '',
     };
     setDraft(initialDraft);
-    setConcurrency(settings.concurrency || 2);
+    setConcurrency(settings.concurrency || 4);
     setShowKey(false);
     setModelTab('image');
     setModelSearch('');

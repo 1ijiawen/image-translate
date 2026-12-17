@@ -142,7 +142,7 @@ const DEFAULT_SETTINGS: ModelSettings = {
   customImageModel: '',
   useCustomModel: false,
   watermark: false,
-  concurrency: 2,
+  concurrency: 4,
 };
 
 function loadSavedSettings(): ModelSettings {
@@ -271,6 +271,54 @@ export function App() {
   const translationCacheRef = useRef<Map<string, Record<string, string>>>(new Map());
   /** Cached keep-original flags per `${keepKey}::${sourceId}::${itemId}` */
   const keepFlagsCacheRef = useRef<Map<string, boolean>>(new Map());
+  /** Incremented whenever workspace resets or switches history task so background QC never leaks across views */
+  const workspaceEpochRef = useRef<number>(0);
+  /** In-memory server sourceRef cache so multi-language batches only upload each source image once */
+  const sourceRefCacheRef = useRef<Map<string, string>>(new Map());
+  const sourceRefInflightRef = useRef<Map<string, Promise<string | null>>>(new Map());
+
+  const getSourceCacheKey = useCallback(
+    (sourceId: string, dataUri: string) =>
+      `${sourceId}::${dataUri.length}::${dataUri.slice(0, 64)}`,
+    []
+  );
+
+  const ensureSourceRef = useCallback(
+    async (sourceId: string, dataUri: string): Promise<string | null> => {
+      if (!dataUri) return null;
+      const cacheKey = getSourceCacheKey(sourceId, dataUri);
+      const cached = sourceRefCacheRef.current.get(cacheKey);
+      if (cached) return cached;
+      const inflight = sourceRefInflightRef.current.get(cacheKey);
+      if (inflight) return inflight;
+
+      const reqPromise = (async () => {
+        try {
+          const res = await fetch('/api/source-cache', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ imageDataUri: dataUri }),
+          });
+          if (!res.ok) return null;
+          const parsed = await res.json().catch(() => ({}));
+          const ref = typeof parsed?.sourceRef === 'string' ? parsed.sourceRef : '';
+          if (ref) {
+            sourceRefCacheRef.current.set(cacheKey, ref);
+            return ref;
+          }
+          return null;
+        } catch {
+          return null;
+        } finally {
+          sourceRefInflightRef.current.delete(cacheKey);
+        }
+      })();
+
+      sourceRefInflightRef.current.set(cacheKey, reqPromise);
+      return reqPromise;
+    },
+    [getSourceCacheKey]
+  );
 
   const [results, setResults] = useState<TranslationResultItem[]>([]);
   const resultsRef = useRef<TranslationResultItem[]>(results);
@@ -917,37 +965,53 @@ export function App() {
       const languageList = Array.from(uniqueLanguages.values());
       const extractionsBySource: Record<string, ImageTextExtraction> = {};
 
-      // Phase 1: Layout-agnostic VLM text & scene extraction (cached per source image)
-      for (let i = 0; i < sourceList.length; i++) {
-        const src = sourceList[i];
-        setProgressText(`识别图文案 ${i + 1}/${sourceList.length}...`);
-        const cacheKey = `${effectiveVisionModel}::${src.id}`;
+      // Phase 1: Parallel layout-agnostic VLM text & scene extraction (cached per source image, 1280px compressed for speed)
+      const EXTRACT_CONCURRENCY = 4;
+      let nextExtractIdx = 0;
+      let extractedDoneCount = 0;
+      setProgressText(`正在识别图文案 0/${sourceList.length}`);
 
-        let extraction = extractionCacheRef.current.get(cacheKey);
-        if (!extraction) {
-          const res = await fetch('/api/extract-texts', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              apiKey: settings.apiKey,
-              baseUrl: settings.baseUrl,
-              visionModel: effectiveVisionModel,
-              imageDataUri: src.dataUri,
-            }),
-          });
-          const parsed = await res.json().catch(() => ({}));
-          if (!res.ok) {
-            throw new Error(parsed?.error || `图片文案提取失败 (${res.status})`);
+      const extractWorker = async () => {
+        while (nextExtractIdx < sourceList.length) {
+          const idx = nextExtractIdx++;
+          const src = sourceList[idx];
+          const cacheKey = `${effectiveVisionModel}::${src.id}`;
+          let extraction = extractionCacheRef.current.get(cacheKey);
+          if (!extraction) {
+            const compressedForExtract = await createQcInspectionDataUri(src.dataUri, 1280);
+            const res = await fetch('/api/extract-texts', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                apiKey: settings.apiKey,
+                baseUrl: settings.baseUrl,
+                visionModel: effectiveVisionModel,
+                imageDataUri: compressedForExtract,
+              }),
+            });
+            const parsed = await res.json().catch(() => ({}));
+            if (!res.ok) {
+              throw new Error(parsed?.error || `图片文案提取失败 (${res.status})`);
+            }
+            extraction = {
+              appContext: String(parsed?.appContext || ''),
+              textItems: Array.isArray(parsed?.textItems) ? parsed.textItems : [],
+              model: parsed?.model,
+            };
+            extractionCacheRef.current.set(cacheKey, extraction);
           }
-          extraction = {
-            appContext: String(parsed?.appContext || ''),
-            textItems: Array.isArray(parsed?.textItems) ? parsed.textItems : [],
-            model: parsed?.model,
-          };
-          extractionCacheRef.current.set(cacheKey, extraction);
+          extractionsBySource[src.id] = extraction;
+          extractedDoneCount++;
+          setProgressText(`正在识别图文案 ${extractedDoneCount}/${sourceList.length}`);
         }
-        extractionsBySource[src.id] = extraction;
-      }
+      };
+
+      await Promise.all(
+        Array.from(
+          { length: Math.min(EXTRACT_CONCURRENCY, sourceList.length) },
+          () => extractWorker()
+        )
+      );
 
       // Phase 2: Context-aware, batch-balanced idiomatic translation across all target languages
       const textItemsToTranslate: Array<{
@@ -1022,7 +1086,7 @@ export function App() {
         }
 
         if (langsMissingCache.length > 0) {
-          setProgressText(`意译 ${langsMissingCache.length} 种语言文案...`);
+          setProgressText(`正在意译 ${langsMissingCache.length} 种语言文案`);
           const fetched = await fetchTranslationsForLanguages(langsMissingCache);
           for (const lang of langsMissingCache) {
             const langCacheKey = `${trContextKey}::${lang.code}`;
@@ -1065,7 +1129,7 @@ export function App() {
 
       // Interactive pre-render copy review (optional; autoConfirmCopyBeforeRender is ON by default)
       if (allowInteractiveReview && !autoConfirmCopyBeforeRender && textItemsToTranslate.length > 0) {
-        setProgressText('等待核对译文...');
+        setProgressText('正在等待核对译文');
         const reviewResult = await new Promise<{
           plans: Map<string, LockedTranslationPlan> | null;
           draft: CopyReviewDraft;
@@ -1152,6 +1216,7 @@ export function App() {
       customPrompt,
       autoConfirmCopyBeforeRender,
       showToast,
+      ensureSourceRef,
     ]
   );
 
@@ -1214,26 +1279,40 @@ export function App() {
       const hasLockedPlan = Boolean(lockedPlan && lockedPlan.translations.length > 0);
 
       try {
-        const res = await fetch('/api/translate-image', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            apiKey: settings.apiKey,
-            baseUrl: settings.baseUrl,
-            imageModel: modelToUse,
-            imageDataUri: item.sourceDataUri,
-            targetLanguage: item.language,
-            resolution: resolvedTier,
-            sourceWidth: targetWidth,
-            sourceHeight: targetHeight,
-            matchSourceSize: effectiveMatchSourceSize,
-            watermark: false,
-            customPrompt: effectiveCustomPrompt,
-            lockedPlan: hasLockedPlan ? lockedPlan : null,
-          }),
-        });
+        const sourceCacheKey = getSourceCacheKey(item.sourceImageId, item.sourceDataUri);
+        const cachedSourceRef = sourceRefCacheRef.current.get(sourceCacheKey);
+        const postTranslateImage = async (sourceRef?: string) => {
+          const r = await fetch('/api/translate-image', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              apiKey: settings.apiKey,
+              baseUrl: settings.baseUrl,
+              imageModel: modelToUse,
+              ...(sourceRef ? { sourceRef } : { imageDataUri: item.sourceDataUri }),
+              targetLanguage: item.language,
+              resolution: resolvedTier,
+              sourceWidth: targetWidth,
+              sourceHeight: targetHeight,
+              matchSourceSize: effectiveMatchSourceSize,
+              watermark: false,
+              customPrompt: effectiveCustomPrompt,
+              lockedPlan: hasLockedPlan ? lockedPlan : null,
+            }),
+          });
+          const p = await r.json().catch(() => ({}));
+          return { res: r, parsed: p };
+        };
 
-        const parsed = await res.json().catch(() => ({}));
+        let { res, parsed } = await postTranslateImage(cachedSourceRef);
+        if (
+          cachedSourceRef &&
+          !res.ok &&
+          (res.status === 410 || parsed?.code === 'SOURCE_REF_EXPIRED')
+        ) {
+          sourceRefCacheRef.current.delete(sourceCacheKey);
+          ({ res, parsed } = await postTranslateImage(undefined));
+        }
         if (!res.ok) {
           const errMsg = String(parsed?.error || `HTTP ${res.status}`);
           const isRateLimit =
@@ -1356,6 +1435,7 @@ export function App() {
       activeSourceImage,
       matchSourceSize,
       sizeFitMode,
+      getSourceCacheKey,
       commitResults,
     ]
   );
@@ -1364,7 +1444,8 @@ export function App() {
     async (
       item: TranslationResultItem,
       lockedPlan?: LockedTranslationPlan,
-      customPromptOverride?: string
+      customPromptOverride?: string,
+      expectedEpoch?: number
     ): Promise<TranslationResultItem> => {
       if (!effectiveVisionModel || item.status !== 'success' || !item.outputUrl) {
         return item;
@@ -1375,9 +1456,9 @@ export function App() {
       try {
         const [srcForQc, outForQc] = await Promise.all([
           item.sourceDataUri
-            ? createQcInspectionDataUri(item.sourceDataUri, 1280)
+            ? createQcInspectionDataUri(item.sourceDataUri, 960)
             : Promise.resolve(''),
-          createQcInspectionDataUri(item.outputUrl, 1536),
+          createQcInspectionDataUri(item.outputUrl, 1024),
         ]);
         const res = await fetch('/api/inspect-image', {
           method: 'POST',
@@ -1414,7 +1495,9 @@ export function App() {
           qcDurationMs: Number(parsed?.durationMs) || Date.now() - startedAt,
           excluded: passed ? Boolean(item.excluded) : true,
         };
-        commitResults((prev) => prev.map((r) => (r.id === item.id ? inspected : r)));
+        if (expectedEpoch === undefined || workspaceEpochRef.current === expectedEpoch) {
+          commitResults((prev) => prev.map((r) => (r.id === item.id ? inspected : r)));
+        }
         return inspected;
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'AI 质检请求失败';
@@ -1424,7 +1507,9 @@ export function App() {
           qcSummary: msg,
           qcDurationMs: Date.now() - startedAt,
         };
-        commitResults((prev) => prev.map((r) => (r.id === item.id ? errored : r)));
+        if (expectedEpoch === undefined || workspaceEpochRef.current === expectedEpoch) {
+          commitResults((prev) => prev.map((r) => (r.id === item.id ? errored : r)));
+        }
         return errored;
       }
     },
@@ -1630,7 +1715,7 @@ export function App() {
       taskCreatedAt,
       targetSources,
       effectiveMode,
-      progressVerb = '生成中',
+      progressVerb = '正在生成',
       saveSourceBlobs = false,
       useItemSnapshot = false,
     }: {
@@ -1643,9 +1728,21 @@ export function App() {
       saveSourceBlobs?: boolean;
       useItemSnapshot?: boolean;
     }) => {
+      const batchEpoch = workspaceEpochRef.current;
       setIsGenerating(true);
       let completedCount = 0;
       setProgressText(`${progressVerb} 0/${itemsToRun.length}`);
+
+      // Pre-upload source images once in parallel when reused across >= 2 items
+      const sourceUsageCount = new Map<string, number>();
+      for (const it of itemsToRun) {
+        sourceUsageCount.set(it.sourceImageId, (sourceUsageCount.get(it.sourceImageId) || 0) + 1);
+      }
+      const prewarmSourceRefsPromise = Promise.all(
+        targetSources
+          .filter((img) => (sourceUsageCount.get(img.id) || 0) >= 2 && Boolean(img.dataUri))
+          .map((img) => ensureSourceRef(img.id, img.dataUri))
+      );
 
       const thumbCache = new Map<string, string>();
       await Promise.all(
@@ -1680,7 +1777,7 @@ export function App() {
             }
           }
         } else {
-          lockedPlans = await prepareSmartLockedPlans(itemsToRun, progressVerb === '生成中');
+          lockedPlans = await prepareSmartLockedPlans(itemsToRun, progressVerb === '正在生成');
           if (lockedPlans === null) {
             // User cancelled in CopyReviewModal before rendering: remove newly queued items cleanly
             const queuedIdSet = new Set(itemsToRun.map((it) => it.id));
@@ -1690,6 +1787,7 @@ export function App() {
             return [];
           }
         }
+        await prewarmSourceRefsPromise;
       } catch (err) {
         const errMsg = err instanceof Error ? err.message : 'VLM 文案分析失败';
         const failedBatch = itemsToRun.map((it) => ({
@@ -1718,19 +1816,19 @@ export function App() {
       );
 
       setProgressText(`${progressVerb} 0/${itemsToRun.length}`);
-      const concurrency = Math.max(1, Math.min(4, settings.concurrency || 2));
+      const concurrency = Math.max(1, Math.min(4, settings.concurrency || 4));
       const shouldRunQc = autoQcAfterRender && Boolean(effectiveVisionModel);
       let nextIndex = 0;
       const finishedItems: TranslationResultItem[] = new Array(itemsToRun.length);
       let persistChain = Promise.resolve();
+      let taskSnapshotForBgQc: TranslationResultItem[] = resultsRef.current.slice();
 
-      // Bounded async QC pool (up to 3 concurrent VLM checks) so image generation workers never stall
+      // Bounded async QC pool (5 concurrent lightweight checks) that continues in the background without blocking completion
       const qcTasks: Array<{ idx: number; done: TranslationResultItem; plan?: LockedTranslationPlan; promptOverride?: string }> = [];
       let qcScheduled = 0;
-      let qcCompleted = 0;
+      let qcFailedInPool = 0;
       let activeQcCount = 0;
-      const MAX_QC_CONCURRENCY = 3;
-      const qcWaiters: Array<() => void> = [];
+      const MAX_QC_CONCURRENCY = 5;
       let generationAllDone = false;
 
       const kickQcPool = () => {
@@ -1742,13 +1840,24 @@ export function App() {
               const inspected = await inspectSingleItem(
                 task.done,
                 task.plan,
-                task.promptOverride
+                task.promptOverride,
+                batchEpoch
               );
               finishedItems[task.idx] = inspected;
+              if (inspected.qcStatus === 'failed') {
+                qcFailedInPool++;
+              }
+              taskSnapshotForBgQc = taskSnapshotForBgQc.map((r) =>
+                r.id === inspected.id ? inspected : r
+              );
+              const snapshotToPersist =
+                workspaceEpochRef.current === batchEpoch
+                  ? resultsRef.current
+                  : taskSnapshotForBgQc;
               persistChain = persistChain.then(() =>
                 persistTaskSnapshot(
                   taskId,
-                  resultsRef.current,
+                  snapshotToPersist,
                   targetSources,
                   effectiveMode,
                   taskCreatedAt,
@@ -1757,15 +1866,18 @@ export function App() {
               );
             } finally {
               activeQcCount--;
-              qcCompleted++;
-              if (generationAllDone) {
-                setProgressText(`AI 质检中 ${qcCompleted}/${qcTasks.length}`);
-              }
               kickQcPool();
-              if (generationAllDone && activeQcCount === 0 && qcScheduled >= qcTasks.length) {
-                while (qcWaiters.length > 0) {
-                  qcWaiters.shift()?.();
-                }
+              if (
+                generationAllDone &&
+                activeQcCount === 0 &&
+                qcScheduled >= qcTasks.length &&
+                qcFailedInPool > 0 &&
+                workspaceEpochRef.current === batchEpoch
+              ) {
+                showToast(
+                  `后台 AI 质检完成：${qcFailedInPool} 张未通过已自动置灰`,
+                  'info'
+                );
               }
             }
           })();
@@ -1796,6 +1908,7 @@ export function App() {
                 : undefined
           );
           finishedItems[currentIdx] = done;
+          taskSnapshotForBgQc = taskSnapshotForBgQc.map((r) => (r.id === done.id ? done : r));
           completedCount++;
           setProgressText(`${progressVerb} ${completedCount}/${itemsToRun.length}`);
 
@@ -1803,7 +1916,7 @@ export function App() {
             persistSingleResult(
               taskId,
               done,
-              resultsRef.current,
+              workspaceEpochRef.current === batchEpoch ? resultsRef.current : taskSnapshotForBgQc,
               targetSources,
               effectiveMode,
               taskCreatedAt,
@@ -1821,21 +1934,10 @@ export function App() {
       await Promise.all(
         Array.from({ length: Math.min(concurrency, itemsToRun.length) }, () => worker())
       );
+      await persistChain;
       generationAllDone = true;
 
-      if (qcTasks.length > 0 && (activeQcCount > 0 || qcScheduled < qcTasks.length)) {
-        setProgressText(`AI 质检中 ${qcCompleted}/${qcTasks.length}`);
-        await new Promise<void>((resolve) => {
-          if (activeQcCount === 0 && qcScheduled >= qcTasks.length) {
-            resolve();
-          } else {
-            qcWaiters.push(resolve);
-          }
-        });
-      }
-
-      await persistChain;
-
+      // Immediately release UI controls once all images are generated; remaining QC tasks finish silently in background
       setIsGenerating(false);
       setProgressText('');
       return finishedItems;
@@ -1957,7 +2059,7 @@ export function App() {
       taskCreatedAt,
       targetSources,
       effectiveMode,
-      progressVerb: '生成中',
+      progressVerb: '正在生成',
       saveSourceBlobs: true,
     });
 
@@ -1966,11 +2068,17 @@ export function App() {
     }
     const newlySucceeded = finishedItems.filter((i) => i && i.status === 'success' && i.outputUrl);
     const qcFailedCount = newlySucceeded.filter((i) => i.qcStatus === 'failed').length;
+    const qcPendingCount = newlySucceeded.filter((i) => i.qcStatus === 'pending').length;
     if (newlySucceeded.length > 0) {
       if (qcFailedCount > 0) {
         showToast(
           `完成：新增 ${newlySucceeded.length}/${queue.length} 张，其中 ${qcFailedCount} 张未通过 AI 质检已自动置灰`,
           'info'
+        );
+      } else if (qcPendingCount > 0) {
+        showToast(
+          `完成：新增 ${newlySucceeded.length}/${queue.length} 张已生成（${qcPendingCount} 张后台 AI 质检中）`,
+          'success'
         );
       } else {
         showToast(`完成：新增 ${newlySucceeded.length}/${queue.length} 张已生成`, 'success');
@@ -2014,18 +2122,24 @@ export function App() {
       taskCreatedAt,
       targetSources,
       effectiveMode,
-      progressVerb: '重试中',
+      progressVerb: '正在重试',
       useItemSnapshot: true,
     });
 
     const recoveredItems = finishedItems.filter((i) => i && i.status === 'success' && i.outputUrl);
     const recovered = recoveredItems.length;
     const qcFailedCount = recoveredItems.filter((i) => i.qcStatus === 'failed').length;
+    const qcPendingCount = recoveredItems.filter((i) => i.qcStatus === 'pending').length;
     if (recovered === failedItems.length) {
       if (qcFailedCount > 0) {
         showToast(
           `失败项已全部重试 (${recovered}/${failedItems.length})，其中 ${qcFailedCount} 张未通过 AI 质检已自动置灰`,
           'info'
+        );
+      } else if (qcPendingCount > 0) {
+        showToast(
+          `失败项已全部重试成功 (${recovered}/${failedItems.length})，${qcPendingCount} 张后台 AI 质检中`,
+          'success'
         );
       } else {
         showToast(`失败项已全部重试成功 (${recovered}/${failedItems.length})`, 'success');
@@ -2059,7 +2173,7 @@ export function App() {
 
     // Immediately switch this card into loading state for instant UI feedback
     setIsGenerating(true);
-    setProgressText(wasError ? '重试中 0/1' : '重绘中 0/1');
+    setProgressText(wasError ? '正在重试 0/1' : '正在重绘 0/1');
     commitResults((prev) =>
       prev.map((r) =>
         r.id === item.id ? { ...r, status: 'loading' as const, error: undefined } : r
@@ -2085,7 +2199,7 @@ export function App() {
         }
       }
 
-      setProgressText(wasError ? '重试中 0/1' : '重绘中 0/1');
+      setProgressText(wasError ? '正在重试 0/1' : '正在重绘 0/1');
       const shouldRunQc = autoQcAfterRender && Boolean(effectiveVisionModel);
       const done = await translateSingleItem(item, targetModel, plan, {
         customPromptOverride: itemCustomPrompt,
@@ -2115,7 +2229,7 @@ export function App() {
         );
         if (done.status === 'success') {
           if (shouldRunQc && done.outputUrl) {
-            setProgressText('AI 质检中 0/1');
+            setProgressText('正在 AI 质检 0/1');
             const inspected = await inspectSingleItem(done, plan, itemCustomPrompt);
             const updatedAfterQc = commitResults((prev) =>
               prev.map((r) => (r.id === item.id ? inspected : r))
@@ -2196,6 +2310,7 @@ export function App() {
         : supportedResolutions[0] || item.resolution;
 
     // Create a fresh single-image workspace and wait for the user to click "开始翻译"
+    workspaceEpochRef.current += 1;
     setMode('one-to-many');
     setSourceImages([singleSource]);
     setActivePreviewId(singleSource.id);
@@ -2218,6 +2333,7 @@ export function App() {
   };
 
   const resetWorkspace = useCallback(() => {
+    workspaceEpochRef.current += 1;
     setMode('one-to-many');
     setSourceImages([]);
     setActivePreviewId(null);
@@ -2287,6 +2403,7 @@ export function App() {
     const restoredMode: TranslationMode =
       restoredSources.length > 1 ? 'many-to-one' : 'one-to-many';
 
+    workspaceEpochRef.current += 1;
     setMode(restoredMode);
     setActiveTaskId(task.id);
     setSourceImages(restoredSources);

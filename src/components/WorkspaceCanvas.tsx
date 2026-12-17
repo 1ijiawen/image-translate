@@ -316,6 +316,11 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
     [results]
   );
 
+  const qcPendingCount = useMemo(
+    () => results.filter((r) => r.status === 'success' && r.qcStatus === 'pending').length,
+    [results]
+  );
+
   const handleDownloadSingleImage = useCallback(async (item: TranslationResultItem) => {
     if (!item.outputUrl) return;
     const targetFormat = inferImageFormatFromSource(item.sourceDataUri, item.sourceImageName);
@@ -1257,6 +1262,15 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                 <RefreshCw className="w-3.5 h-3.5" />
                 重试全部失败 ({errorResults.length})
               </button>
+            )}
+            {qcPendingCount > 0 && (
+              <span
+                title="AI 质检正在后台并发完成，不影响当前看图与对比"
+                className="h-8 px-2.5 rounded-lg border border-teal-200 bg-teal-50/70 text-[#0F766E] text-[12px] font-medium flex items-center gap-1.5"
+              >
+                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                <span>后台质检中 ({qcPendingCount})</span>
+              </span>
             )}
             <div className="relative inline-flex items-center">
               <button

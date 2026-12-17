@@ -1277,7 +1277,7 @@ export async function translateTextsWithDoubao({
     return { translations: {}, model: visionModel || '' };
   }
 
-  const chunkSize = Math.max(1, Math.min(5, Math.floor(60 / Math.max(1, cleanItems.length))));
+  const chunkSize = Math.max(1, Math.min(6, Math.floor(72 / Math.max(1, cleanItems.length))));
   const chunks = [];
   for (let i = 0; i < cleanLangs.length; i += chunkSize) {
     chunks.push(cleanLangs.slice(i, i + chunkSize));
@@ -1286,7 +1286,7 @@ export async function translateTextsWithDoubao({
   const mergedTranslations = {};
   let usedModel = visionModel || '';
 
-  const chunkResults = await runWithBoundedConcurrency(chunks, 3, async (langChunk) => {
+  const chunkResults = await runWithBoundedConcurrency(chunks, 5, async (langChunk) => {
     const prompt = buildTranslateTextsPrompt({
       items: cleanItems,
       targetLanguages: langChunk,

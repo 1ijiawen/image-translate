@@ -4,6 +4,7 @@ import cors from 'cors';
 import path from 'node:path';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
+import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { DEFAULT_ARK_BASE_URL, PROVIDER_INFO } from './providers/base.js';
 import {
@@ -27,6 +28,105 @@ const HOST = process.env.HOST || '0.0.0.0';
 const app = express();
 app.use(cors());
 app.use(express.json({ limit: '50mb' }));
+
+// Lightweight async gzip compression for JSON API payloads (zero external dependencies)
+app.use((req, res, next) => {
+  const acceptEncoding = String(req.headers['accept-encoding'] || '');
+  if (!/\bgzip\b/i.test(acceptEncoding)) {
+    return next();
+  }
+  const origJson = res.json.bind(res);
+  res.json = (body) => {
+    if (res.headersSent) return origJson(body);
+    let jsonStr;
+    try {
+      jsonStr = JSON.stringify(body);
+    } catch {
+      return origJson(body);
+    }
+    const buf = Buffer.from(jsonStr, 'utf8');
+    if (buf.length < 1024) {
+      return origJson(body);
+    }
+    zlib.gzip(buf, { level: 4 }, (err, gzBuf) => {
+      if (err || res.headersSent) {
+        return origJson(body);
+      }
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Content-Encoding', 'gzip');
+      res.setHeader('Vary', 'Accept-Encoding');
+      res.setHeader('Content-Length', String(gzBuf.length));
+      res.end(gzBuf);
+    });
+    return res;
+  };
+  return next();
+});
+
+// Bounded in-memory LRU/TTL cache for source images so multi-language batches upload each source once (zero disk writes)
+const SOURCE_CACHE_TTL_MS = 30 * 60 * 1000;
+const SOURCE_CACHE_MAX_ITEMS = 40;
+const SOURCE_CACHE_MAX_BYTES = 200 * 1024 * 1024;
+const sourceImageCache = new Map();
+let totalSourceCacheBytes = 0;
+
+function pruneSourceImageCache(incomingBytes = 0) {
+  const now = Date.now();
+  for (const [key, entry] of sourceImageCache.entries()) {
+    if (now - entry.lastAccessAt > SOURCE_CACHE_TTL_MS) {
+      sourceImageCache.delete(key);
+      totalSourceCacheBytes = Math.max(0, totalSourceCacheBytes - entry.byteLength);
+    }
+  }
+  while (
+    sourceImageCache.size > 0 &&
+    (sourceImageCache.size >= SOURCE_CACHE_MAX_ITEMS ||
+      totalSourceCacheBytes + incomingBytes > SOURCE_CACHE_MAX_BYTES)
+  ) {
+    const oldestKey = sourceImageCache.keys().next().value;
+    if (!oldestKey) break;
+    const oldest = sourceImageCache.get(oldestKey);
+    sourceImageCache.delete(oldestKey);
+    if (oldest) {
+      totalSourceCacheBytes = Math.max(0, totalSourceCacheBytes - oldest.byteLength);
+    }
+  }
+}
+
+function putSourceImageCache(dataUri) {
+  const byteLength = Buffer.byteLength(dataUri, 'utf8');
+  if (byteLength > SOURCE_CACHE_MAX_BYTES / 2) {
+    return null;
+  }
+  pruneSourceImageCache(byteLength);
+  const sourceRef = `src_${crypto.randomBytes(16).toString('hex')}`;
+  const now = Date.now();
+  sourceImageCache.set(sourceRef, {
+    dataUri,
+    byteLength,
+    createdAt: now,
+    lastAccessAt: now,
+  });
+  totalSourceCacheBytes += byteLength;
+  return sourceRef;
+}
+
+function getSourceImageFromCache(sourceRef) {
+  if (!sourceRef || typeof sourceRef !== 'string') return null;
+  const entry = sourceImageCache.get(sourceRef);
+  if (!entry) return null;
+  const now = Date.now();
+  if (now - entry.lastAccessAt > SOURCE_CACHE_TTL_MS) {
+    sourceImageCache.delete(sourceRef);
+    totalSourceCacheBytes = Math.max(0, totalSourceCacheBytes - entry.byteLength);
+    return null;
+  }
+  // Refresh LRU order
+  sourceImageCache.delete(sourceRef);
+  entry.lastAccessAt = now;
+  sourceImageCache.set(sourceRef, entry);
+  return entry.dataUri;
+}
 
 function getServerEnvKey() {
   return (process.env.ARK_API_KEY || '').trim();
@@ -268,6 +368,16 @@ app.post('/api/translate-texts', async (req, res) => {
   }
 });
 
+// Cache a source image in server memory once for reuse across multiple target languages (stateless on disk)
+app.post('/api/source-cache', (req, res) => {
+  const { imageDataUri } = req.body || {};
+  if (!imageDataUri || typeof imageDataUri !== 'string') {
+    return res.status(400).json({ error: '缺少源图片数据 (imageDataUri)' });
+  }
+  const sourceRef = putSourceImageCache(imageDataUri);
+  res.json({ ok: true, sourceRef });
+});
+
 // Stateless image translation endpoint (in-memory only, zero files written to server disk)
 app.post('/api/translate-image', async (req, res) => {
   const startedAt = Date.now();
@@ -277,6 +387,7 @@ app.post('/api/translate-image', async (req, res) => {
       baseUrl,
       imageModel,
       imageDataUri,
+      sourceRef,
       targetLanguage,
       resolution = '2K',
       sourceWidth,
@@ -287,7 +398,20 @@ app.post('/api/translate-image', async (req, res) => {
       lockedPlan = null,
     } = req.body || {};
 
-    if (!imageDataUri || typeof imageDataUri !== 'string') {
+    let resolvedImageDataUri =
+      typeof imageDataUri === 'string' && imageDataUri ? imageDataUri : '';
+    if (!resolvedImageDataUri && sourceRef) {
+      const cached = getSourceImageFromCache(sourceRef);
+      if (!cached) {
+        return res.status(410).json({
+          error: '源图缓存已过期，请自动重传源图',
+          code: 'SOURCE_REF_EXPIRED',
+        });
+      }
+      resolvedImageDataUri = cached;
+    }
+
+    if (!resolvedImageDataUri) {
       return res.status(400).json({ error: '缺少源图片数据 (imageDataUri)' });
     }
     if (!targetLanguage || !targetLanguage.code || !targetLanguage.name) {
@@ -308,7 +432,7 @@ app.post('/api/translate-image', async (req, res) => {
       apiKey: creds.apiKey,
       baseUrl: creds.baseUrl,
       imageModel: effectiveImageModel,
-      imageDataUri,
+      imageDataUri: resolvedImageDataUri,
       targetLanguage,
       resolution,
       sourceWidth: Number(sourceWidth) || 0,
