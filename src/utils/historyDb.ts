@@ -51,6 +51,7 @@ export function stripTaskBlobs(task: HistoryTask): HistoryTask {
       matchSourceSize: r.matchSourceSize,
       sizeFitMode: r.sizeFitMode,
       excluded: r.excluded,
+      qcRestoredForExport: r.qcRestoredForExport,
       qcStatus: r.qcStatus,
       qcSummary: r.qcSummary,
       qcIssues: r.qcIssues,

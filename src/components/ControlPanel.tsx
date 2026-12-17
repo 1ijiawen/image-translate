@@ -957,11 +957,13 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                 )}
               </div>
 
-              <div className="grid grid-cols-4 gap-1.5">
+              <div className="grid grid-flow-row-dense grid-cols-4 gap-1.5">
                 {PRIMARY_LANGUAGES.map((lang) => {
                   const selected = selectedLangCodes.includes(lang.code);
                   const generated = generatedLangCodes.includes(lang.code);
                   const disabled = !selected && reachedMaxLang;
+                  const label = lang.name.replace('（简体）', '');
+                  const spanTwoColumns = label.length > 4;
                   return (
                     <button
                       key={lang.code}
@@ -973,7 +975,9 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                           ? `${lang.name} (${lang.nativeName}) · 已生成，点击可再次选择`
                           : `${lang.name} (${lang.nativeName})`
                       }
-                      className={`w-full px-1.5 py-2 rounded-[10px] text-[12px] border transition-all inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                      className={`relative min-w-0 w-full px-1.5 py-2 rounded-[10px] text-[12px] border transition-all inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                        spanTwoColumns ? 'col-span-2' : ''
+                      } ${
                         selected
                           ? 'border-[#29BE95] bg-[#E9FAF2] text-[#078463] font-semibold shadow-[0_4px_10px_-8px_rgba(8,132,99,0.38)]'
                           : disabled
@@ -985,11 +989,11 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                     >
                       {generated && (
                         <span
-                          className="w-1.5 h-1.5 rounded-full bg-[#078463] shrink-0"
+                          className="pointer-events-none absolute right-1.5 top-1 w-1 h-1 rounded-full bg-emerald-500 ring-2 ring-white/90"
                           aria-hidden="true"
                         />
                       )}
-                      <span>{lang.name.replace('（简体）', '')}</span>
+                      <span className="min-w-0 truncate">{label}</span>
                     </button>
                   );
                 })}
@@ -997,13 +1001,16 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                 {extraDisplayedLanguages.map((lang) => {
                   const selected = selectedLangCodes.includes(lang.code);
                   const generated = generatedLangCodes.includes(lang.code);
+                  const spanTwoColumns = lang.name.length > 4;
                   return (
                     <button
                       key={lang.code}
                       type="button"
                       onClick={() => onToggleLanguage(lang.code)}
                       title={generated ? `${lang.name} · 已生成` : lang.name}
-                      className={`w-full px-1.5 py-2 rounded-[10px] text-[12px] border inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
+                      className={`relative min-w-0 w-full px-1.5 py-2 rounded-[10px] text-[12px] border inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
+                        spanTwoColumns ? 'col-span-2' : ''
+                      } ${
                         selected
                           ? 'border-[#29BE95] bg-[#E9FAF2] text-[#078463] font-semibold shadow-[0_4px_10px_-8px_rgba(8,132,99,0.38)]'
                           : 'border-[#A9E7D0] bg-[#F0FBF6] hover:border-[#39C59C] text-[#1E4340]'
@@ -1011,12 +1018,12 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                     >
                       {generated && (
                         <span
-                          className="w-1.5 h-1.5 rounded-full bg-[#078463] shrink-0"
+                          className="pointer-events-none absolute right-1.5 top-1 w-1 h-1 rounded-full bg-emerald-500 ring-2 ring-white/90"
                           aria-hidden="true"
                         />
                       )}
-                      <span>{lang.name}</span>
-                      {selected && <X className="w-3 h-3 opacity-70" />}
+                      <span className="min-w-0 truncate">{lang.name}</span>
+                      {selected && <X className="w-3 h-3 opacity-70 shrink-0" />}
                     </button>
                   );
                 })}
@@ -1024,7 +1031,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                 <button
                   type="button"
                   onClick={onOpenMoreLanguages}
-                  className="w-full px-1 py-2 rounded-[10px] text-[11.5px] font-medium border border-dashed border-[#A9E7D0] hover:border-[#14B88B] text-[#078463] hover:text-[#056F53] bg-[#F3FCF8] hover:bg-[#E9FAF2] transition-colors cursor-pointer whitespace-nowrap inline-flex items-center justify-center"
+                  className="min-w-0 w-full px-1 py-2 rounded-[10px] text-[11.5px] font-medium border border-dashed border-[#A9E7D0] hover:border-[#14B88B] text-[#078463] hover:text-[#056F53] bg-[#F3FCF8] hover:bg-[#E9FAF2] transition-colors cursor-pointer whitespace-nowrap inline-flex items-center justify-center"
                 >
                   + 更多语言
                 </button>

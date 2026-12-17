@@ -348,6 +348,7 @@ app.post('/api/translate-texts', async (req, res) => {
       targetLanguages = [],
       customPrompt = '',
       appContext = '',
+      multiImageMode = false,
     } = req.body || {};
 
     const creds = resolveCredentials(apiKey, baseUrl);
@@ -367,6 +368,7 @@ app.post('/api/translate-texts', async (req, res) => {
       targetLanguages,
       customPrompt,
       appContext,
+      multiImageMode,
     });
 
     res.json({
@@ -410,6 +412,7 @@ app.post('/api/translate-image', async (req, res) => {
       watermark = false,
       customPrompt = '',
       lockedPlan = null,
+      multiImageMode = false,
     } = req.body || {};
 
     let resolvedImageDataUri =
@@ -455,6 +458,7 @@ app.post('/api/translate-image', async (req, res) => {
       watermark,
       customPrompt,
       lockedPlan,
+      multiImageMode,
     });
 
     const outputDataUri = await resolveOutputDataUri({

@@ -1029,6 +1029,7 @@ export function App() {
             targetLanguages: langsToFetch,
             customPrompt: effectiveCustomPrompt,
             appContext: mergedAppContext,
+            multiImageMode: sourceList.length > 1,
           }),
         });
         const trJson = await trRes.json().catch(() => ({}));
@@ -1237,6 +1238,7 @@ export function App() {
                 error: undefined,
                 resolution: resolvedTier,
                 excluded: false,
+                qcRestoredForExport: false,
                 qcStatus: undefined,
                 qcSummary: undefined,
                 qcIssues: undefined,
@@ -1250,6 +1252,7 @@ export function App() {
       const targetWidth = item.sourceWidth || activeSourceImage?.width || 0;
       const targetHeight = item.sourceHeight || activeSourceImage?.height || 0;
       const hasLockedPlan = Boolean(lockedPlan && lockedPlan.translations.length > 0);
+      const multiImageMode = mode === 'many-to-one' && sourceImages.length > 1;
 
       try {
         const sourceCacheKey = getSourceCacheKey(item.sourceImageId, item.sourceDataUri);
@@ -1271,6 +1274,7 @@ export function App() {
               watermark: false,
               customPrompt: effectiveCustomPrompt,
               lockedPlan: hasLockedPlan ? lockedPlan : null,
+              multiImageMode,
             }),
           });
           const p = await r.json().catch(() => ({}));
@@ -1355,6 +1359,7 @@ export function App() {
           model: data.model || modelToUse,
           durationMs: data.durationMs || Date.now() - startedAt,
           excluded: false,
+          qcRestoredForExport: false,
           qcStatus: options?.markQcPending ? 'pending' : undefined,
           qcSummary: undefined,
           qcIssues: undefined,
@@ -1406,6 +1411,8 @@ export function App() {
       remoteModels,
       customPrompt,
       activeSourceImage,
+      mode,
+      sourceImages.length,
       matchSourceSize,
       sizeFitMode,
       getSourceCacheKey,
@@ -1457,6 +1464,9 @@ export function App() {
         const issues = Array.isArray(parsed?.issues)
           ? parsed.issues.map((s: unknown) => String(s || '').trim()).filter(Boolean)
           : [];
+        // Background QC may finish after the user has already manually toggled
+        // this card, so base the effective exclusion on the latest in-memory row.
+        const latestItem = resultsRef.current.find((r) => r.id === item.id) || item;
         const inspected: TranslationResultItem = {
           ...item,
           qcStatus: passed ? 'passed' : 'failed',
@@ -1466,7 +1476,10 @@ export function App() {
           qcIssues: passed ? [] : issues,
           qcModel: String(parsed?.model || effectiveVisionModel),
           qcDurationMs: Number(parsed?.durationMs) || Date.now() - startedAt,
-          excluded: false,
+          // A failed QC result is excluded from downloads by default.
+          // Regeneration clears this flag before the next inspection.
+          excluded: passed ? Boolean(latestItem.excluded) : true,
+          qcRestoredForExport: false,
         };
         if (expectedEpoch === undefined || workspaceEpochRef.current === expectedEpoch) {
           commitResults((prev) => prev.map((r) => (r.id === item.id ? inspected : r)));
@@ -1573,6 +1586,7 @@ export function App() {
           matchSourceSize: s.matchSourceSize,
           sizeFitMode: s.sizeFitMode,
           excluded: s.excluded,
+          qcRestoredForExport: s.qcRestoredForExport,
           qcStatus: s.qcStatus,
           qcSummary: s.qcSummary,
           qcIssues: s.qcIssues,
@@ -2493,6 +2507,13 @@ export function App() {
       } else {
         status = r.outputUrl ? 'success' : 'error';
       }
+      const restoredQcStatus = r.qcStatus === 'pending' ? 'error' : r.qcStatus;
+      // Legacy history entries (saved before automatic QC exclusion) have no
+      // qcRestoredForExport flag, so their failed results default to excluded.
+      const restoredExcluded =
+        restoredQcStatus === 'failed' ? !r.qcRestoredForExport : Boolean(r.excluded);
+      const restoredQcOverride =
+        restoredQcStatus === 'failed' && Boolean(r.qcRestoredForExport);
       return {
         ...r,
         sourceImageId: matched?.id || r.sourceImageId,
@@ -2501,7 +2522,9 @@ export function App() {
         sourceHeight: matched?.height,
         status,
         error,
-        qcStatus: r.qcStatus === 'pending' ? 'error' : r.qcStatus,
+        excluded: restoredExcluded,
+        qcRestoredForExport: restoredQcOverride,
+        qcStatus: restoredQcStatus,
         qcSummary:
           r.qcStatus === 'pending' ? '页面刷新或中断，质检未完成' : r.qcSummary,
         customPrompt: r.customPrompt !== undefined ? r.customPrompt : taskDefaultCustomPrompt,
@@ -2534,6 +2557,46 @@ export function App() {
       resetWorkspace();
     }
   };
+
+  /** Manually exclude a card from downloads, or explicitly restore it (including QC-failed cards). */
+  const handleToggleExcludeItem = useCallback(
+    async (item: TranslationResultItem) => {
+      if (isGenerating || item.status !== 'success') return;
+      const nextExcluded = !item.excluded;
+      const updatedAll = commitResults((prev) =>
+        prev.map((r) =>
+          r.id === item.id
+            ? {
+                ...r,
+                excluded: nextExcluded,
+                qcRestoredForExport: !nextExcluded && r.qcStatus === 'failed',
+              }
+            : r
+        )
+      );
+      if (activeTaskId && sourceImages.length > 0) {
+        const existingHistoryItem = historyItems.find((h) => h.id === activeTaskId);
+        const effectiveMode: TranslationMode =
+          mode === 'many-to-one' && sourceImages.length === 1 ? 'one-to-many' : mode;
+        await persistTaskSnapshot(
+          activeTaskId,
+          updatedAll,
+          sourceImages,
+          effectiveMode,
+          existingHistoryItem?.createdAt
+        );
+      }
+    },
+    [
+      isGenerating,
+      commitResults,
+      activeTaskId,
+      sourceImages,
+      historyItems,
+      mode,
+      persistTaskSnapshot,
+    ]
+  );
 
   return (
     <div className="app-backdrop min-h-screen lg:h-screen w-full lg:w-screen overflow-x-hidden lg:overflow-hidden flex flex-col text-[#142B2B]">
@@ -2578,6 +2641,7 @@ export function App() {
           onSelectCard={handleSelectCard}
           onRetryItem={handleRetryItem}
           onRetryFailed={handleRetryFailed}
+          onToggleExcludeItem={handleToggleExcludeItem}
           onRemoveSourceImage={handleRemoveSourceImage}
           onTriggerUpload={() => fileInputRef.current?.click()}
           onOpenSettings={() => setShowSettings(true)}

@@ -4,6 +4,7 @@ import {
   Download,
   RefreshCw,
   Eye,
+  EyeOff,
   AlertTriangle,
   Loader2,
   X,
@@ -44,10 +45,31 @@ interface WorkspaceCanvasProps {
   onSelectCard: (item: TranslationResultItem | null) => void;
   onRetryItem: (item: TranslationResultItem) => void;
   onRetryFailed: () => void;
+  onToggleExcludeItem: (item: TranslationResultItem) => void;
   onRemoveSourceImage: (id?: string) => void;
   onTriggerUpload: () => void;
   onOpenSettings: () => void;
 }
+
+type QcFilter = 'all' | 'passed' | 'failed' | 'pending' | 'error' | 'unchecked' | 'excluded';
+
+function matchesQcFilter(item: TranslationResultItem, filter: QcFilter): boolean {
+  if (filter === 'all') return true;
+  if (item.status !== 'success') return false;
+  if (filter === 'excluded') return Boolean(item.excluded);
+  if (filter === 'unchecked') return !item.qcStatus;
+  return item.qcStatus === filter;
+}
+
+const QC_FILTER_OPTIONS: Array<{ key: QcFilter; label: string }> = [
+  { key: 'all', label: '全部' },
+  { key: 'passed', label: '质检通过' },
+  { key: 'failed', label: '质检未通过' },
+  { key: 'pending', label: '质检中' },
+  { key: 'error', label: '质检异常' },
+  { key: 'unchecked', label: '未质检' },
+  { key: 'excluded', label: '已排除' },
+];
 
 function buildExportFileBase(item: TranslationResultItem): string {
   const safeBase =
@@ -101,6 +123,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
   onSelectCard,
   onRetryItem,
   onRetryFailed,
+  onToggleExcludeItem,
   onRemoveSourceImage,
   onTriggerUpload,
   onOpenSettings,
@@ -109,6 +132,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
   const isManyToOne = mode === 'many-to-one';
   const [selectedSourceFilter, setSelectedSourceFilter] = useState<string>('all');
   const [selectedLangFilter, setSelectedLangFilter] = useState<string>('all');
+  const [selectedQcFilter, setSelectedQcFilter] = useState<QcFilter>('all');
   const [lightboxItemId, setLightboxItemId] = useState<string | null>(null);
   const lightboxItem = useMemo(
     () => (lightboxItemId ? results.find((r) => r.id === lightboxItemId) || null : null),
@@ -179,7 +203,12 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
     [results]
   );
 
-  const exportableResults = successResults;
+  // AI-QC-failed and manually excluded cards never enter the batch ZIP.
+  const exportableResults = useMemo(
+    () => successResults.filter((r) => !r.excluded),
+    [successResults]
+  );
+  const excludedCount = successResults.length - exportableResults.length;
 
   const uniqueSources = useMemo(() => {
     const thumbById = new Map(sourceImages.map((s) => [s.id, s]));
@@ -231,7 +260,13 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
     }
   }, [uniqueLanguages, selectedLangFilter]);
 
-  const filteredResults = useMemo(
+  // A new/changed project starts with the full QC view again.
+  const firstResultId = results[0]?.id || '';
+  useEffect(() => {
+    setSelectedQcFilter('all');
+  }, [firstResultId]);
+
+  const scopeResults = useMemo(
     () =>
       results.filter(
         (r) =>
@@ -241,11 +276,30 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
     [results, selectedSourceFilter, selectedLangFilter]
   );
 
+  const filteredResults = useMemo(
+    () => scopeResults.filter((r) => matchesQcFilter(r, selectedQcFilter)),
+    [scopeResults, selectedQcFilter]
+  );
+
+  const qcFilterCounts = useMemo(() => {
+    const scopedSuccess = scopeResults.filter((r) => r.status === 'success' && r.outputUrl);
+    return {
+      all: scopeResults.length,
+      passed: scopedSuccess.filter((r) => r.qcStatus === 'passed').length,
+      failed: scopedSuccess.filter((r) => r.qcStatus === 'failed').length,
+      pending: scopedSuccess.filter((r) => r.qcStatus === 'pending').length,
+      error: scopedSuccess.filter((r) => r.qcStatus === 'error').length,
+      unchecked: scopedSuccess.filter((r) => !r.qcStatus).length,
+      excluded: scopedSuccess.filter((r) => Boolean(r.excluded)).length,
+    } satisfies Record<QcFilter, number>;
+  }, [scopeResults]);
+
   const groupedBySource = useMemo(() => {
     if (
       uniqueSources.length <= 1 ||
       selectedSourceFilter !== 'all' ||
-      selectedLangFilter !== 'all'
+      selectedLangFilter !== 'all' ||
+      selectedQcFilter !== 'all'
     ) {
       return null;
     }
@@ -255,7 +309,13 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
         items: filteredResults.filter((r) => r.sourceImageId === src.id),
       }))
       .filter((g) => g.items.length > 0);
-  }, [uniqueSources, selectedSourceFilter, selectedLangFilter, filteredResults]);
+  }, [uniqueSources, selectedSourceFilter, selectedLangFilter, selectedQcFilter, filteredResults]);
+
+  const resetCardFilters = () => {
+    setSelectedSourceFilter('all');
+    setSelectedLangFilter('all');
+    setSelectedQcFilter('all');
+  };
 
   const errorResults = useMemo(
     () => results.filter((r) => r.status === 'error'),
@@ -635,6 +695,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
     const exportFileName = buildExportFileName(item);
     const isSelectable = item.status === 'success' || item.status === 'error';
     const isSelected = selectedCardId === item.id;
+    const isExcluded = item.status === 'success' && Boolean(item.excluded);
     return (
       <div
         key={item.id}
@@ -643,18 +704,26 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
           if (isSelectable) onSelectCard(item);
         }}
         title={isSelectable ? (isSelected ? '点击取消选中' : '点击选中此卡，在右侧修改配置重绘') : undefined}
-        className={`rounded-2xl border bg-white overflow-hidden flex flex-col transition-all ${
-          isSelected
-            ? 'border-[#29BE95] ring-2 ring-emerald-300/30 shadow-[0_16px_34px_-24px_rgba(8,132,99,0.45)]'
-            : isSelectable
-              ? 'border-[#DDEBE8] hover:border-[#69D4B5] cursor-pointer shadow-[0_12px_28px_-24px_rgba(12,104,85,0.25)] hover:shadow-[0_16px_34px_-24px_rgba(12,104,85,0.32)]'
-              : 'border-[#DDEBE8] shadow-[0_12px_28px_-24px_rgba(12,104,85,0.2)]'
+        className={`rounded-2xl border overflow-hidden flex flex-col transition-all ${
+          isExcluded
+            ? `bg-[#F3F6F5] border-dashed border-[#B9CEC9] shadow-[0_10px_24px_-24px_rgba(12,104,85,0.18)] ${
+                isSelected ? 'ring-2 ring-[#B9CEC9]/50' : ''
+              } ${isSelectable ? 'cursor-pointer' : ''}`
+            : isSelected
+              ? 'bg-white border-[#29BE95] ring-2 ring-emerald-300/30 shadow-[0_16px_34px_-24px_rgba(8,132,99,0.45)]'
+              : isSelectable
+                ? 'bg-white border-[#DDEBE8] hover:border-[#69D4B5] cursor-pointer shadow-[0_12px_28px_-24px_rgba(12,104,85,0.25)] hover:shadow-[0_16px_34px_-24px_rgba(12,104,85,0.32)]'
+                : 'bg-white border-[#DDEBE8] shadow-[0_12px_28px_-24px_rgba(12,104,85,0.2)]'
         }`}
       >
         {/* Card Header */}
         <div
           className={`h-10 px-3.5 border-b flex items-center justify-between gap-2 shrink-0 transition-colors ${
-            isSelected ? 'bg-[#F0FBF6]/80 border-[#A9E7D0]' : 'border-[#E8F2F0]'
+            isExcluded
+              ? 'bg-[#EDF4F2] border-[#DFECEA]'
+              : isSelected
+                ? 'bg-[#F0FBF6]/80 border-[#A9E7D0]'
+                : 'border-[#E8F2F0]'
           }`}
         >
           <div className="flex items-center gap-2 min-w-0">
@@ -663,11 +732,17 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                 已选中
               </span>
             )}
-            <span className="text-[12.5px] font-semibold text-[#142B2B] shrink-0">
+            <span
+              className={`text-[12.5px] font-semibold shrink-0 ${
+                isExcluded ? 'text-[#708985] line-through decoration-[#9CB4AE]' : 'text-[#142B2B]'
+              }`}
+            >
               {item.language.name}
             </span>
             {item.language.nativeName && item.language.nativeName !== item.language.name && (
-              <span className="text-[11px] text-[#657E7C] truncate">
+              <span
+                className={`text-[11px] truncate ${isExcluded ? 'text-[#8DA7A4]' : 'text-[#657E7C]'}`}
+              >
                 {item.language.nativeName}
               </span>
             )}
@@ -697,10 +772,14 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                   [item.qcSummary, ...(item.qcIssues || [])].filter(Boolean).join('；') ||
                   'AI 质检未通过'
                 }
-                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-rose-50 border border-rose-200/90 text-[10px] font-medium text-rose-700 shrink-0"
+                className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border text-[10px] font-medium shrink-0 ${
+                  isExcluded
+                    ? 'bg-rose-50 border-rose-200/90 text-rose-700'
+                    : 'bg-amber-50 border-amber-200/90 text-amber-800'
+                }`}
               >
                 <ShieldAlert className="w-2.5 h-2.5" />
-                质检未通过
+                {isExcluded ? '质检未通过 · 已排除' : '质检未通过 · 已恢复'}
               </span>
             )}
             {item.status === 'success' && item.qcStatus === 'error' && (
@@ -712,7 +791,11 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
               </span>
             )}
           </div>
-          <div className="flex items-center gap-1.5 shrink-0 text-[11px] font-mono tabular-nums text-[#657E7C]">
+          <div
+            className={`flex items-center gap-1.5 shrink-0 text-[11px] font-mono tabular-nums ${
+              isExcluded ? 'text-[#8DA7A4]' : 'text-[#657E7C]'
+            }`}
+          >
             {item.outputWidth && item.outputHeight ? (
               <span
                 title={
@@ -723,7 +806,9 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                     ? `已对齐至原图尺寸 ${item.outputWidth}×${item.outputHeight}（模型原始输出 ${item.rawOutputWidth}×${item.rawOutputHeight}）`
                     : `输出尺寸 ${item.outputWidth}×${item.outputHeight}`
                 }
-                className="px-1.5 py-0.5 rounded font-medium bg-emerald-50/80 text-[#078463]"
+                className={`px-1.5 py-0.5 rounded font-medium ${
+                  isExcluded ? 'bg-[#E4EEEA] text-[#657E7C]' : 'bg-emerald-50/80 text-[#078463]'
+                }`}
               >
                 {item.outputWidth}×{item.outputHeight}
               </span>
@@ -735,6 +820,36 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                 <Clock className="w-3 h-3" />
                 {(item.durationMs / 1000).toFixed(1)}s
               </span>
+            )}
+            {item.status === 'success' && (
+              <button
+                type="button"
+                disabled={isGenerating}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggleExcludeItem(item);
+                }}
+                title={
+                  isExcluded
+                    ? '恢复导出，重新纳入打包下载'
+                    : '排除此卡片，不纳入打包下载'
+                }
+                aria-label={isExcluded ? '恢复导出' : '排除导出'}
+                className={`ml-0.5 h-6 rounded-md font-sans text-[11px] font-medium inline-flex items-center justify-center gap-1 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                  isExcluded
+                    ? 'px-2 bg-white border border-[#A9E7D0] text-[#078463] hover:bg-emerald-50'
+                    : 'w-6 text-[#8DA7A4] hover:text-[#142B2B] hover:bg-[#E8F2F0]'
+                }`}
+              >
+                {isExcluded ? (
+                  <>
+                    <Eye className="w-3 h-3" />
+                    <span>恢复</span>
+                  </>
+                ) : (
+                  <EyeOff className="w-3.5 h-3.5" />
+                )}
+              </button>
             )}
           </div>
         </div>
@@ -850,23 +965,75 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                 loading="lazy"
                 decoding="async"
                 draggable={false}
-                className="max-h-full max-w-full object-contain rounded-lg transition-all"
+                className={`max-h-full max-w-full object-contain rounded-lg transition-all ${
+                  isExcluded ? 'grayscale opacity-40' : ''
+                }`}
               />
-              {item.qcStatus === 'pending' && (
+              {item.qcStatus === 'pending' && !isExcluded && (
                 <div className="pointer-events-none absolute top-3 left-3 px-2 py-1 rounded-md bg-white/95 border border-[#A9E7D0] shadow-xs text-[11px] font-medium text-[#078463] inline-flex items-center gap-1.5">
                   <Loader2 className="w-3 h-3 animate-spin" />
                   AI 质检中...
                 </div>
               )}
-              {item.qcStatus === 'failed' && (
+              {item.qcStatus === 'failed' && !isExcluded && (
                 <div
                   title={[item.qcSummary, ...(item.qcIssues || [])].filter(Boolean).join('；')}
-                  className="pointer-events-none absolute top-3 left-3 max-w-[calc(100%-24px)] px-2.5 py-1 rounded-md bg-rose-50/95 border border-rose-200 shadow-xs text-[11px] text-rose-800 flex items-center gap-1.5"
+                  className="pointer-events-none absolute top-3 left-3 max-w-[calc(100%-24px)] px-2.5 py-1 rounded-md bg-amber-50/95 border border-amber-200 shadow-xs text-[11px] text-amber-900 flex items-center gap-1.5"
                 >
-                  <ShieldAlert className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                  <ShieldAlert className="w-3.5 h-3.5 text-amber-600 shrink-0" />
                   <span className="truncate">
+                    已恢复导出 · AI 原提示：
                     {item.qcSummary || 'AI 质检提示可能存在异常'}
                   </span>
+                </div>
+              )}
+              {isExcluded && (
+                <div className="absolute inset-0 z-10 bg-[#142B2B]/20 backdrop-blur-[2px] flex items-center justify-center p-4">
+                  <div className="w-full max-w-[310px] max-h-full overflow-y-auto rounded-2xl border border-[#D1E5DE] bg-white/95 shadow-[0_18px_36px_-20px_rgba(12,104,85,0.45)] px-4 py-3.5 flex flex-col items-center gap-2 text-center">
+                    {item.qcStatus === 'failed' ? (
+                      <>
+                        <div className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-rose-700">
+                          <ShieldAlert className="w-4 h-4 text-rose-600 shrink-0" />
+                          <span>AI 质检未通过 · 已排除导出</span>
+                        </div>
+                        {item.qcSummary && (
+                          <p className="text-[11.5px] font-medium text-[#284C48] leading-snug break-words">
+                            {item.qcSummary}
+                          </p>
+                        )}
+                        {item.qcIssues && item.qcIssues.length > 0 && (
+                          <ul className="w-full max-h-24 overflow-y-auto text-left text-[11px] text-rose-800 bg-rose-50/90 border border-rose-200/80 rounded-xl px-3 py-2 space-y-1 leading-snug">
+                            {item.qcIssues.map((issue, idx) => (
+                              <li key={idx} className="break-words">
+                                • {issue}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        <div className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-[#3F605C]">
+                          <EyeOff className="w-4 h-4 text-[#657E7C]" />
+                          <span>已排除导出</span>
+                        </div>
+                        <p className="text-[11px] text-[#657E7C]">打包下载时会自动跳过此卡片</p>
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      disabled={isGenerating}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onToggleExcludeItem(item);
+                      }}
+                      title="恢复导出，重新纳入打包下载"
+                      className="mt-1 px-3.5 py-1.5 rounded-lg bg-[#078463] hover:bg-[#056F53] disabled:opacity-40 text-white text-[11.5px] font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      <Eye className="w-3.5 h-3.5" />
+                      <span>恢复导出</span>
+                    </button>
+                  </div>
                 </div>
               )}
             </div>
@@ -874,11 +1041,19 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
         </div>
 
         {/* Card Footer */}
-        <div className="h-11 px-3.5 border-t border-[#E8F2F0] bg-white flex items-center justify-between gap-2 shrink-0">
+        <div
+          className={`h-11 px-3.5 border-t flex items-center justify-between gap-2 shrink-0 transition-colors ${
+            isExcluded
+              ? 'border-[#DFECEA] bg-[#EDF4F2]'
+              : 'border-[#E8F2F0] bg-white'
+          }`}
+        >
           <div className="flex items-center min-w-0 flex-1">
             <span
               title={item.model ? `${exportFileName}（模型：${item.model}）` : exportFileName}
-              className="text-[11.5px] font-mono text-[#3F605C] truncate min-w-0"
+              className={`text-[11.5px] font-mono truncate min-w-0 ${
+                isExcluded ? 'text-[#8DA7A4] line-through decoration-[#A6C0B9]' : 'text-[#3F605C]'
+              }`}
             >
               {exportFileName}
             </span>
@@ -914,12 +1089,18 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                 </button>
                 <button
                   type="button"
+                  disabled={isExcluded}
                   onClick={(e) => {
                     e.stopPropagation();
+                    if (isExcluded) return;
                     handleDownloadSingleImage(item);
                   }}
-                  title="下载翻译结果图片"
-                  className="h-7 px-2.5 rounded-lg bg-[#078463] hover:bg-[#056F53] active:scale-[0.97] text-white text-[12px] font-medium shadow-[0_3px_8px_-4px_rgba(7,132,99,0.5)] inline-flex items-center gap-1.5 transition-all cursor-pointer"
+                  title={isExcluded ? '已排除导出，请先恢复导出后再下载' : '下载翻译结果图片'}
+                  className={`h-7 px-2.5 rounded-lg text-[12px] font-medium inline-flex items-center gap-1.5 transition-all ${
+                    isExcluded
+                      ? 'bg-[#E1ECE9] text-[#8DA7A4] cursor-not-allowed shadow-none'
+                      : 'bg-[#078463] hover:bg-[#056F53] active:scale-[0.97] text-white shadow-[0_3px_8px_-4px_rgba(7,132,99,0.5)] cursor-pointer'
+                  }`}
                 >
                   <Download className="w-3.5 h-3.5" />
                   下载
@@ -950,7 +1131,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
       className="relative flex-1 flex flex-col min-w-0 lg:h-full lg:overflow-hidden studio-dot-grid lg:rounded-[24px] lg:border lg:border-[#D8EBE5] lg:shadow-[0_24px_56px_-40px_rgba(12,104,85,0.32)]"
     >
       {stageDragging && (
-        <div className="pointer-events-none absolute inset-4 rounded-[20px] border-2 border-dashed border-emerald-400 bg-emerald-50/70 backdrop-blur-sm z-20 flex items-center justify-center">
+        <div className="pointer-events-none absolute inset-4 rounded-[20px] border-2 border-dashed border-emerald-400 bg-emerald-50/70 backdrop-blur-sm z-40 flex items-center justify-center">
           <div className="px-5 py-3 rounded-2xl bg-white shadow-lg border border-[#A9E7D0] text-[13px] font-semibold text-[#078463] inline-flex items-center gap-2">
             <Upload className="w-4 h-4" />
             松开即可载入新任务（1张=单图模式，多张=多图模式）
@@ -958,7 +1139,8 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
         </div>
       )}
       {/* Unified Minimal Results Toolbar (Dual Source + Language Filters) */}
-      <div className="bg-white/90 backdrop-blur border-b border-[#E8F2F0] shrink-0">
+      {/* The toolbar owns a stacking context above the result cards so the ZIP menu is not covered. */}
+      <div className="relative z-30 bg-white/90 backdrop-blur border-b border-[#E8F2F0] shrink-0">
         {uniqueSources.length > 1 && (
           <div className="px-4 py-1.5 border-b border-[#F1F6F5] flex items-center gap-1.5 overflow-x-auto bg-[#F8FBFA]">
             <span className="text-[11px] font-medium text-[#657E7C] shrink-0 pr-1">
@@ -1093,7 +1275,11 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                 }}
                 aria-expanded={zipMenuOpen}
                 aria-haspopup="menu"
-                title="选择目录分类方式后打包下载"
+                title={
+                  excludedCount > 0
+                    ? `将打包 ${exportableResults.length} 张，已自动跳过 ${excludedCount} 张被排除的卡片`
+                    : '选择目录分类方式后打包下载'
+                }
                 className="h-8 px-3 rounded-lg bg-[#078463] hover:bg-[#056F53] disabled:opacity-40 text-white text-[12.5px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
               >
                 {zipping ? (
@@ -1115,8 +1301,13 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                   onClick={(e) => e.stopPropagation()}
                   className="absolute right-0 top-full mt-1.5 w-64 rounded-xl bg-white border border-[#DCEBE7] shadow-xl p-1.5 z-40"
                 >
-                  <div className="px-2 py-1 text-[10.5px] font-medium text-[#657E7C]">
-                    选择压缩包目录结构
+                  <div className="px-2 py-1 text-[10.5px] font-medium text-[#657E7C] flex items-center justify-between gap-2">
+                    <span>选择压缩包目录结构</span>
+                    {excludedCount > 0 && (
+                      <span className="text-[10px] text-rose-600">
+                        已排除 {excludedCount} 张
+                      </span>
+                    )}
                   </div>
                   <button
                     type="button"
@@ -1151,6 +1342,52 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
             </div>
           </div>
         </div>
+
+        {/* QC / export-status filter: view only, does not change ZIP contents */}
+        <div className="px-4 py-1.5 border-t border-[#EDF5F2] bg-[#FAFDFC]/80 flex flex-wrap items-center gap-1.5">
+          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#657E7C] shrink-0 pr-1">
+            <ShieldCheck className="w-3.5 h-3.5 text-[#078463]" />
+            质检
+          </span>
+          {QC_FILTER_OPTIONS.map((opt) => {
+            const active = selectedQcFilter === opt.key;
+            const count = qcFilterCounts[opt.key];
+            return (
+              <button
+                key={opt.key}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setSelectedQcFilter(opt.key)}
+                title={
+                  opt.key === 'excluded'
+                    ? '显示已被排除导出的卡片（筛选仅影响查看，不改变打包内容）'
+                    : '按 AI 质检状态筛选卡片（筛选仅影响查看，不改变打包内容）'
+                }
+                className={`px-2.5 py-1 rounded-lg text-[11.5px] font-medium transition-colors shrink-0 cursor-pointer inline-flex items-center gap-1 ${
+                  active
+                    ? opt.key === 'failed' || opt.key === 'excluded'
+                      ? 'bg-rose-600 text-white shadow-[0_4px_12px_-7px_rgba(225,29,72,0.5)]'
+                      : 'bg-[#078463] text-white shadow-[0_4px_12px_-7px_rgba(7,132,99,0.55)]'
+                    : 'bg-[#F1F6F5] text-[#3F605C] hover:text-[#078463] hover:bg-emerald-50'
+                }`}
+              >
+                <span>{opt.label}</span>
+                <span
+                  className={`font-mono text-[10.5px] tabular-nums ${
+                    active ? 'text-white/80' : 'text-[#7D9691]'
+                  }`}
+                >
+                  {count}
+                </span>
+              </button>
+            );
+          })}
+          {excludedCount > 0 && (
+            <span className="ml-auto text-[10.5px] text-[#657E7C] whitespace-nowrap">
+              打包下载已排除 <strong className="text-rose-600 font-semibold">{excludedCount}</strong> 张
+            </span>
+          )}
+        </div>
       </div>
 
       {/* Results Grid (grouped by source image when viewing all sources & all languages in multi-image mode) */}
@@ -1160,7 +1397,24 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
         }}
         className="flex-1 overflow-y-auto p-4 xl:p-5 space-y-6"
       >
-        {groupedBySource ? (
+        {filteredResults.length === 0 ? (
+          <div className="mx-auto mt-10 w-full max-w-md rounded-2xl border border-dashed border-[#BFE8D8] bg-white/85 px-6 py-9 text-center shadow-[0_16px_36px_-30px_rgba(8,132,99,0.35)]">
+            <div className="mx-auto mb-3 w-11 h-11 rounded-2xl bg-emerald-50 border border-emerald-100 text-[#078463] flex items-center justify-center">
+              <SlidersHorizontal className="w-5 h-5" />
+            </div>
+            <div className="text-[13px] font-semibold text-[#284C48]">当前筛选条件下没有结果</div>
+            <p className="mt-1.5 text-[11.5px] leading-relaxed text-[#708985]">
+              筛选只改变卡片显示，不会修改或删除已有图片与打包内容。
+            </p>
+            <button
+              type="button"
+              onClick={resetCardFilters}
+              className="mt-4 h-8 px-3.5 rounded-lg border border-[#A9E7D0] bg-white hover:bg-emerald-50 text-[#078463] text-[12px] font-semibold cursor-pointer transition-colors"
+            >
+              重置全部筛选
+            </button>
+          </div>
+        ) : groupedBySource ? (
           groupedBySource.map((group, gIdx) => (
             <section key={group.source.id} className="space-y-2.5">
               <div className="flex items-center justify-between gap-2 px-1">
@@ -1207,7 +1461,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
             className="studio-modal-enter bg-white rounded-2xl shadow-2xl w-[94vw] max-w-6xl h-[90vh] flex flex-col overflow-hidden border border-[#DCEBE7]"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="px-5 py-3 border-b border-[#E8F2F0] flex items-center justify-between shrink-0">
+            <div className="px-5 py-3 border-b border-[#E8F2F0] flex flex-wrap items-center justify-between gap-y-2 shrink-0">
               <div className="flex items-center gap-2.5 min-w-0">
                 <span className="text-[13.5px] font-semibold text-[#142B2B] shrink-0">
                   {isManyToOne ? `${lightboxItem.sourceImageName} · ` : ''}
@@ -1220,7 +1474,19 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                   {lightboxItem.resolution} · {lightboxItem.model}
                 </span>
               </div>
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {lightboxItem.excluded && (
+                  <button
+                    type="button"
+                    disabled={isGenerating}
+                    onClick={() => onToggleExcludeItem(lightboxItem)}
+                    title="恢复导出，重新纳入打包下载"
+                    className="px-3 py-1.5 rounded-lg bg-[#078463] hover:bg-[#056F53] disabled:opacity-40 text-white text-[12px] font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
+                  >
+                    <Eye className="w-3.5 h-3.5" />
+                    恢复导出
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setShowPromptPanel((v) => !v)}
@@ -1235,8 +1501,17 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => handleDownloadSingleImage(lightboxItem)}
-                  className="px-3.5 py-1.5 rounded-lg text-[12px] font-medium inline-flex items-center gap-1.5 bg-[#078463] hover:bg-[#056F53] text-white cursor-pointer shadow-[0_4px_12px_-7px_rgba(7,132,99,0.55)]"
+                  disabled={Boolean(lightboxItem.excluded)}
+                  title={lightboxItem.excluded ? '当前图片已排除导出，请先恢复导出' : undefined}
+                  onClick={() => {
+                    if (lightboxItem.excluded) return;
+                    handleDownloadSingleImage(lightboxItem);
+                  }}
+                  className={`px-3.5 py-1.5 rounded-lg text-[12px] font-medium inline-flex items-center gap-1.5 ${
+                    lightboxItem.excluded
+                      ? 'bg-[#E1ECE9] text-[#8DA7A4] cursor-not-allowed'
+                      : 'bg-[#078463] hover:bg-[#056F53] text-white cursor-pointer shadow-[0_4px_12px_-7px_rgba(7,132,99,0.55)]'
+                  }`}
                 >
                   <Download className="w-3.5 h-3.5" />
                   下载原图
@@ -1256,7 +1531,9 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex items-center gap-2 min-w-0 flex-1">
                     <ShieldAlert className="w-4 h-4 text-rose-600 shrink-0" />
-                    <span className="font-semibold shrink-0">AI 质检未通过：</span>
+                    <span className="font-semibold shrink-0">
+                      AI 质检未通过{lightboxItem.excluded ? '（已排除导出）' : '（已恢复导出）'}：
+                    </span>
                     <span
                       className="truncate"
                       title={lightboxItem.qcSummary || '检测到译文或画面异常'}

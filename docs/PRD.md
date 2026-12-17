@@ -93,8 +93,8 @@ sequenceDiagram
     Web->>Srv: POST /api/extract-texts (按源图缓存，已提取直接复用)
     Srv->>VLM: 提取全部可见文案、语义角色、产品语境与保留标记
     VLM-->>Web: 返回 appContext + textItems[]
-    Web->>Srv: POST /api/translate-texts (按语种缓存，仅增量翻译新增语种，每5语种分块并发)
-    Srv->>VLM: 结合场景批量母语意译，拉齐同批套图主标题长度
+    Web->>Srv: POST /api/translate-texts (按语种缓存，仅增量翻译新增语种，每5语种分块并发；多图模式传 multiImageMode=true)
+    Srv->>VLM: 批量母语意译；顶部两行标题严格两行并居中，多图模式拉齐整套标题结构、长度与字体层级
     VLM-->>Web: 返回 translations[langCode][itemId]
 
     opt 关闭「生成前 AI 自动确认」（默认开启，跳过此步）
@@ -108,8 +108,8 @@ sequenceDiagram
 
     Web->>Web: 按 1~4 路并发调度队列，每张卡冻结生成快照参数（方案 A）
     loop 每个 (源图 × 语种) 任务
-        Web->>Srv: POST /api/translate-image (含 lockedPlan、sourceWidth/Height、matchSourceSize)
-        Srv->>Srv: sanitizeLockedPair 清洗 + 组装锁词提示词 + 计算合法 "WIDTHxHEIGHT"
+        Web->>Srv: POST /api/translate-image (含 lockedPlan、sourceWidth/Height、matchSourceSize、multiImageMode)
+        Srv->>Srv: sanitizeLockedPair 清洗 + 组装锁词提示词（多图模式追加统一字体约束）+ 计算合法 "WIDTHxHEIGHT"
         Srv->>Seed: POST /images/generations (400 尺寸报错自动回退档位，429 不自动重试)
         Seed-->>Srv: 返回生成图并内存转为 Data URI
         Srv-->>Web: 返回 {id, outputUrl, size, requestedSize, sizeMode, prompt, model, durationMs}
@@ -142,8 +142,8 @@ sequenceDiagram
 | `/api/test-image-model` | `POST` | 探测单个图像模型开通状态 | 发 `size: "1x1"` 零成本探测；返回 `availability` |
 | `/api/test-vision-model` | `POST` | 探测单个视觉模型开通状态 | 发极小测试请求；返回 `availability` |
 | `/api/extract-texts` | `POST` | VLM 提取图片全部可见文案 | 入参 `visionModel/imageDataUri`；返回 `appContext`、`textItems[]`、`model`、`durationMs` |
-| `/api/translate-texts` | `POST` | LLM 批量意译提取文案 | 入参 `visionModel/items/targetLanguages/customPrompt/appContext`；返回 `translations`、`model`、`durationMs` |
-| `/api/translate-image` | `POST` | Seedream 锁词重绘单张译图 | 入参 `imageModel/imageDataUri/targetLanguage/resolution/sourceWidth/sourceHeight/matchSourceSize/customPrompt/lockedPlan`；返回 `outputUrl(Data URI)`、`size`、`requestedSize`、`sizeMode`、`prompt`、`model`、`durationMs` |
+| `/api/translate-texts` | `POST` | LLM 批量意译提取文案 | 入参 `visionModel/items/targetLanguages/customPrompt/appContext/multiImageMode`；返回 `translations`、`model`、`durationMs` |
+| `/api/translate-image` | `POST` | Seedream 锁词重绘单张译图 | 入参 `imageModel/imageDataUri/targetLanguage/resolution/sourceWidth/sourceHeight/matchSourceSize/customPrompt/lockedPlan/multiImageMode`；返回 `outputUrl(Data URI)`、`size`、`requestedSize`、`sizeMode`、`prompt`、`model`、`durationMs` |
 | `/api/inspect-image` | `POST` | VLM 双图对比自动质检译图 | 入参 `visionModel/sourceImageDataUri/outputImageDataUri/targetLanguage/lockedPlan/customPrompt`；返回 `passed`、`summary`、`issues[]`、`model`、`durationMs` |
 
 ---
@@ -171,7 +171,7 @@ flowchart TD
 
     Main --> M1["状态1：空状态 (拖拽上传 + 配置引导)"]
     Main --> M2["状态2：原图预览 (多图切换条 + 100%~500% 缩放平移 + 移除)"]
-    Main --> M3["状态3：翻译结果画布 (原图×语种双排筛选 + 重试全部失败 + 打包下载下拉 + 卡片网格)"]
+    Main --> M3["状态3：翻译结果画布 (原图×语种筛选 + 质检/导出状态筛选 + 重试全部失败 + 打包下载下拉 + 卡片网格)"]
 
     Right --> R1["模式切换 (单图模式 / 多图模式) + 源图片缩略区 (上传后显示)"]
     Right --> R2["目标语言 (快捷预设 + 11常用语种 + 更多语言共36种，最多20种)"]
@@ -197,10 +197,11 @@ flowchart TD
 | | 上下文预警 | 仅在选用低限流模型（50 IPM）且本批生成数 `≥ 25` 张时提示降并发或切 Flash；仅在浏览器真实剩余空间 `< 120 MB` 或预计占用 `≥ 70%` 剩余空间时提示存储风险 |
 | **生成前译文核对弹窗** | 二级筛选与缓存 | 多图时顶部第一排为「原图（全部 + 缩略图）」、第二排为「语种（全部 + 各语种）」；支持逐条编辑译文、切换「保留原文」、按当前语种一键「重译」；无论确认或取消均保留编辑草稿，取消后再次点击生成直接复用已翻译缓存，不重复计费，也不产生空历史 |
 | **中央结果画布** | 结果卡片规范 | 顶部 `h-10` 固定展示 `语种 原生名`、输出像素、耗时与置灰/恢复按钮；底部 `h-11` 固定展示真实导出文件名与操作区，确保成功/失败/加载态棋盘严格对齐 |
-| | 卡片置灰排除导出 | 支持手动点击卡片右上角隐藏图标置灰，或由 AI 质检未通过自动置灰：整块预览区覆盖灰雾磨砂遮罩、卡片外框改浅灰虚线、文件名加删除线；AI 质检未通过时浮层展示总结与问题清单（无序列表），大图对比弹窗顶部展示单行质检摘要与「查看明细」无序列表；**置灰状态下仍允许点击看图、「对比」与「重新生成」，仅禁用单独「下载」并在批量打包下载时自动跳过**，可随时点击「恢复导出」 |
+| | 卡片置灰排除导出 | 支持手动点击卡片右上角隐藏图标置灰，或由 AI 质检未通过自动置灰（默认排除）：整块预览区覆盖灰雾磨砂遮罩、卡片外框改浅灰虚线、文件名加删除线；AI 质检未通过时浮层展示总结与问题清单（无序列表），大图对比弹窗顶部展示单行质检摘要与「查看明细」无序列表；**置灰状态下仍允许点击看图、「对比」与「重新生成」，仅禁用单独「下载」并在批量打包下载时自动跳过**，可随时点击「恢复导出」；手动恢复的 AI 质检未通过卡片以琥珀色提示「已恢复导出 · AI 原提示」，可重新纳入打包，恢复或再次排除的状态持久保存至 IndexedDB |
+| | 质检 / 导出状态筛选 | 工具栏第三行提供 7 个筛选按钮及实时数量：全部 / 质检通过 / 质检未通过 / 质检中 / 质检异常 / 未质检 / 已排除，可与原图、语种筛选叠加；筛选只控制卡片显示，不改变 ZIP 规则与内容；无匹配结果时展示说明与「重置全部筛选」按钮 |
 | | 参数冻结与重绘重试 | **方案 A（参数快照冻结）**：每张卡生成时冻结其 `customPrompt / matchSourceSize / sizeFitMode`；单卡「立即重新生成」与失败卡「重试 / 重试全部失败」均严格沿用原冻结参数（错误重试仅读取当前设置里的模型与并发），不受右侧栏新修改影响；「重新生成 ▾」第二项为「新建单图项目重新生成」，带原图与冻结参数打开全新单图草稿等待确认，不自动开始；429 限流不自动重试，由用户手动点「重试」或「重试全部失败」 |
 | | 失败态适配 | 错误文案区限制最大高度并支持滚动（防溢出）；`ModelNotOpen` 仅展示「切换模型 + 重试」两个按钮；`429` 展示「调整并发 + 重试」；无换模型重试下拉 |
-| | 批量打包下载 | 顶部「打包下载 (N) ▾」点击展开下拉菜单，支持 **按语种分文件夹**（`zh-CN/...`）与 **按原图分文件夹**（`1_图1/...`）两种结构，统计数与导出内容自动排除置灰卡片 |
+| | 批量打包下载 | 顶部「打包下载 (N) ▾」点击展开下拉菜单，支持 **按语种分文件夹**（`zh-CN/...`）与 **按原图分文件夹**（`1_图1/...`）两种结构；`N`、菜单「已排除 X 张」、ZIP 实际条目统一按「成功且未被排除」计算并自动跳过置灰卡片（AI 质检未通过默认置灰、手动恢复后重新计入）；筛选按钮只影响查看，不影响 ZIP 内容 |
 
 ---
 
@@ -230,6 +231,6 @@ flowchart TD
 | **A-01** | 火山方舟双模型配置 | 绑定 ARK API Key 后可同步图像重绘模型与视觉分析模型，按发布时间最新优先排序并自动选中默认主力模型；支持零成本一键检测与本地缓存；`Key 仅存于本地浏览器` 提示紧邻 API Key 标签 |
 | **A-02** | VLM 锁词与核对缓存 | 全量走 VLM 提取 → 意译 → Seedream 重绘；默认开启「生成前 AI 自动确认」由 AI 自动确认直接出图，关闭时弹出译文审核窗（支持原图×语种二级筛选、编辑、切换保留与重译）；取消弹窗不建空历史，再次点生成直接命中翻译缓存 |
 | **A-03** | 像素对齐与格式保真 | 后端按原图宽高计算合法 `"WIDTHxHEIGHT"`，前端默认同尺寸对齐并自动按原图格式导出（PNG 为无透明通道 24-bit RGB PNG，JPG/WebP 原样导出） |
-| **A-04** | 置灰排除与 AI 质检 | 「生成后 AI 自动质检」默认开启（可手动关闭）；开启后不通过自动置灰并展示总结与明细；置灰后保留「对比」与「重新生成」入口，禁用单独「下载」并自动从打包下载中排除；恢复导出后状态持久保存至 IndexedDB |
+| **A-04** | 置灰排除与 AI 质检 | 「生成后 AI 自动质检」默认开启（可手动关闭）；开启后不通过自动置灰并展示总结与明细；置灰后保留「对比」与「重新生成」入口，禁用单独「下载」并自动从打包下载中排除；卡片支持手动排除/恢复，AI 质检未通过卡片可显式恢复导出；恢复、再次排除及历史恢复后的状态持久保存至 IndexedDB（旧历史中未通过但未标记恢复的记录同样默认排除）；工具栏提供质检与导出状态筛选及实时数量 |
 | **A-05** | 重绘/重试与异常兜底 | 卡片冻结原生成快照参数；「立即重新生成」原地重绘，「新建单图项目重新生成」不自动开始；429 不自动重试；失败信息支持滚动防溢出；多图完成历史计数与画布一致 |
 | **A-06** | 无状态与工程卫生 | 服务端零磁盘文件写入（`/api/health` 返回 `stateless: true`）；IndexedDB 无 30 条上限且底部展示真实浏览器空间；`npx tsc --noEmit --noUnusedLocals --noUnusedParameters` 与 `npm run build` 均零错误 |

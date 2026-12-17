@@ -94,6 +94,8 @@ export interface TranslationResultItem {
   matchSourceSize?: boolean;
   sizeFitMode?: 'contain-stretch' | 'cover';
   excluded?: boolean;
+  /** True only when the user explicitly restores a QC-failed card for export. */
+  qcRestoredForExport?: boolean;
   qcStatus?: QualityCheckStatus;
   qcSummary?: string;
   qcIssues?: string[];
@@ -212,6 +214,7 @@ export interface HistoryTask {
     matchSourceSize?: boolean;
     sizeFitMode?: 'contain-stretch' | 'cover';
     excluded?: boolean;
+    qcRestoredForExport?: boolean;
     qcStatus?: QualityCheckStatus;
     qcSummary?: string;
     qcIssues?: string[];

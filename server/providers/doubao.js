@@ -42,6 +42,7 @@ export async function translateImageWithDoubao({
   watermark = false,
   customPrompt = '',
   lockedPlan = null,
+  multiImageMode = false,
 }) {
   if (!apiKey) {
     throw new Error(
@@ -63,10 +64,12 @@ export async function translateImageWithDoubao({
           translations: lockedPlan.translations,
           keepOriginalTerms: lockedPlan.keepOriginalTerms,
           customPrompt,
+          multiImageMode: Boolean(multiImageMode),
         })
       : buildTranslationPrompt({
           targetLanguage,
           customPrompt,
+          multiImageMode: Boolean(multiImageMode),
         });
 
   const endpoint = `${resolvedBaseUrl}/images/generations`;
@@ -1273,6 +1276,7 @@ export async function translateTextsWithDoubao({
   targetLanguages = [],
   customPrompt = '',
   appContext = '',
+  multiImageMode = false,
 }) {
   const cleanItems = (Array.isArray(items) ? items : []).filter((it) => it && it.id && it.text);
   const cleanLangs = (Array.isArray(targetLanguages) ? targetLanguages : []).filter(
@@ -1297,6 +1301,7 @@ export async function translateTextsWithDoubao({
       targetLanguages: langChunk,
       customPrompt,
       appContext,
+      multiImageMode: Boolean(multiImageMode),
     });
     const { json, model } = await callDoubaoChatJson({
       apiKey,
