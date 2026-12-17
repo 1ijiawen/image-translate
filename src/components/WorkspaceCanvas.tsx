@@ -1506,8 +1506,8 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
               </div>
             )}
 
-            <div className="flex-1 min-h-0 overflow-hidden flex flex-col lg:flex-row">
-              <div className="flex-1 min-h-0 flex items-center justify-center">
+            <div className="flex-1 min-h-0 min-w-0 overflow-hidden flex flex-col lg:flex-row">
+              <div className="flex-1 min-h-0 min-w-0 flex items-center justify-center">
                 <CompareSlider
                   originalSrc={lightboxItem.sourceDataUri}
                   translatedSrc={lightboxItem.outputUrl}
@@ -1518,12 +1518,12 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
               </div>
 
               {showPromptPanel && (
-                <div className="w-full lg:w-[320px] border-t lg:border-t-0 lg:border-l border-[#EFEFEC] p-4 overflow-y-auto bg-white space-y-4">
-                  <div>
+                <div className="w-full max-h-[45%] lg:max-h-none lg:h-full lg:w-[340px] lg:shrink-0 min-h-0 min-w-0 border-t lg:border-t-0 lg:border-l border-[#EFEFEC] p-4 overflow-y-auto overflow-x-hidden bg-white space-y-4">
+                  <div className="min-w-0">
                     <h4 className="text-[12.5px] font-semibold text-[#18181B] mb-1.5">
                       模型提示词
                     </h4>
-                    <pre className="text-[11.5px] text-[#52524E] bg-[#FAFAF8] border border-[#EFEFEC] rounded-lg p-3 whitespace-pre-wrap leading-relaxed font-sans">
+                    <pre className="w-full max-w-full text-[11.5px] text-[#52524E] bg-[#FAFAF8] border border-[#EFEFEC] rounded-lg p-3 whitespace-pre-wrap break-words [overflow-wrap:anywhere] overflow-x-hidden leading-relaxed font-sans">
                       {lightboxItem.prompt || '无记录'}
                     </pre>
                   </div>

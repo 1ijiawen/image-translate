@@ -1,4 +1,6 @@
 import 'dotenv/config';
+import dns from 'node:dns';
+import net from 'node:net';
 import express from 'express';
 import cors from 'cors';
 import path from 'node:path';
@@ -6,7 +8,15 @@ import fs from 'node:fs';
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
-import { DEFAULT_ARK_BASE_URL, PROVIDER_INFO } from './providers/base.js';
+import {
+  DEFAULT_ARK_BASE_URL,
+  PROVIDER_INFO,
+  fetchWithConnectRetry,
+} from './providers/base.js';
+
+// Prefer IPv4 and relax Happy Eyeballs per-family SYN timeout (default 250ms causes ETIMEDOUT on cloud VMs)
+dns.setDefaultResultOrder?.('ipv4first');
+net.setDefaultAutoSelectFamilyAttemptTimeout?.(3000);
 import {
   translateImageWithDoubao,
   extractTextsWithDoubao,
@@ -151,7 +161,11 @@ async function resolveOutputDataUri({ remoteUrl, b64Json }) {
     return `data:image/png;base64,${b64Json}`;
   }
   if (remoteUrl) {
-    const res = await fetch(remoteUrl, { signal: AbortSignal.timeout(45000) });
+    const res = await fetchWithConnectRetry(
+      remoteUrl,
+      { signal: AbortSignal.timeout(45000) },
+      { retryOnSocketReset: true }
+    );
     if (!res.ok) {
       throw new Error(`拉取生成图片失败 (${res.status})`);
     }

@@ -18,6 +18,7 @@ import {
   getCachedProbeResult,
   setCachedProbeResult,
   runWithBoundedConcurrency,
+  fetchWithConnectRetry,
 } from './base.js';
 
 function normalizeBaseUrl(url) {
@@ -91,7 +92,7 @@ export async function translateImageWithDoubao({
   };
 
   async function postGenerate(bodyObj) {
-    const res = await fetch(endpoint, {
+    const res = await fetchWithConnectRetry(endpoint, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -1106,15 +1107,19 @@ async function callDoubaoChatJson({
   let stripResponseFormat = false;
 
   async function postChat(bodyObj) {
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey}`,
+    const res = await fetchWithConnectRetry(
+      endpoint,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify(bodyObj),
+        signal: AbortSignal.timeout(timeoutMs),
       },
-      body: JSON.stringify(bodyObj),
-      signal: AbortSignal.timeout(timeoutMs),
-    });
+      { retryOnSocketReset: true }
+    );
     const text = await res.text();
     let parsed;
     try {

@@ -77,6 +77,78 @@ export async function runWithBoundedConcurrency(items, concurrency, worker) {
   return results;
 }
 
+const CONNECT_RETRY_CODES = new Set([
+  'ETIMEDOUT',
+  'UND_ERR_CONNECT_TIMEOUT',
+  'EAI_AGAIN',
+]);
+
+export function extractNetworkErrorCode(err) {
+  const cause = err?.cause;
+  return (
+    cause?.code ||
+    cause?.errors?.[0]?.code ||
+    err?.code ||
+    (err?.name === 'TimeoutError' ? 'TIMEOUT' : '')
+  );
+}
+
+export function formatNetworkError(err, fallbackPrefix = '网络请求失败') {
+  if (!err) return new Error(fallbackPrefix);
+  const code = extractNetworkErrorCode(err);
+  const msg = String(err.message || fallbackPrefix);
+  if (code === 'ETIMEDOUT' || code === 'UND_ERR_CONNECT_TIMEOUT') {
+    const out = new Error(`服务器连接上游超时 [${code}]，请重试（或适当降低并发）`);
+    out.cause = err.cause || err;
+    return out;
+  }
+  if (code === 'ECONNRESET' || code === 'UND_ERR_SOCKET') {
+    const out = new Error(`网络连接被中断 [${code}]，请重试`);
+    out.cause = err.cause || err;
+    return out;
+  }
+  if (code === 'TIMEOUT' || err?.name === 'TimeoutError') {
+    const out = new Error(`上游接口响应超时，请稍后重试`);
+    out.cause = err.cause || err;
+    return out;
+  }
+  if (code && !msg.includes(code)) {
+    const out = new Error(`${msg} [${code}]`);
+    out.cause = err.cause || err;
+    return out;
+  }
+  return err;
+}
+
+/**
+ * Wrapper around Node fetch that safely retries once on pre-connection failures
+ * (e.g. Happy Eyeballs ETIMEDOUT before any HTTP request bytes are transmitted)
+ * and surfaces underlying cause codes instead of bare "fetch failed".
+ */
+export async function fetchWithConnectRetry(
+  url,
+  init,
+  { retryOnSocketReset = false } = {}
+) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      return await fetch(url, init);
+    } catch (err) {
+      const code = extractNetworkErrorCode(err);
+      const canRetry =
+        attempt === 0 &&
+        (CONNECT_RETRY_CODES.has(code) ||
+          (retryOnSocketReset && (code === 'ECONNRESET' || code === 'UND_ERR_SOCKET')));
+      if (canRetry) {
+        console.warn(`[net] Transient ${code} connecting to upstream, retrying once...`);
+        await new Promise((r) => setTimeout(r, 400));
+        continue;
+      }
+      throw formatNetworkError(err);
+    }
+  }
+}
+
 /**
  * Infer supported resolution tiers for a Doubao Seedream model ID based on official specs.
  * If Ark /models returns explicit resolution metadata, that takes precedence in doubao.js.
