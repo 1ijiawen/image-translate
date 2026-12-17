@@ -409,23 +409,26 @@ export function buildExtractTextsPrompt() {
     {
       "id": "t_1",
       "role": "headline | subtitle | callout | ui | other",
-      "text": "完整原文（多行标题可用 \\n 保留原视觉换行）",
+      "text": "完整原文（仅主/副标题用 \\n 保留原视觉换行，其余 UI 文案保持单行）",
       "lines": 2,
       "keepOriginal": false,
-      "reason": "简短说明角色或保留/翻译提示"
+      "reason": "简短说明角色、高亮胶囊/图标样式或保留/翻译提示"
     }
   ]
 }
 
 提取与分类规则：
-1. 按视觉从上到下、从重要到次要的顺序提取全部可见文字，不要遗漏营销大标题、副标题、悬浮气泡提示、按钮文案、倒计时单位、日期等。
-2. 同一段紧凑排布的多行主标题（字号、字重、颜色相同）请合并为一个 role="headline" 项，并用 \\n 保留原换行；副标题标为 role="subtitle"；悬浮角标/引导气泡标为 role="callout"；应用界面内的标题/按钮/标签/日期/倒计时单位标为 role="ui"。
-3. **图标与字段严格拆分（极其重要）**：
-   - 不要把按钮或标签前后的独立 UI 图标（如 "+" 加号图标、日历图标、人数图标、搜索图标）拼进文字或擅自改写成 "|" 分隔符（例如按钮 "+ Add Memory" 只提取纯文字 "Add Memory"）。
+1. 按视觉从上到下、从重要到次要的顺序提取全部可见文字，不要遗漏营销大标题、副标题、悬浮气泡提示、按钮文案、倒计时单位、日期、卡片小标题等。
+2. **主/副标题与行内高亮胶囊处理**：
+   - 同一块主营销标题（包括同一行内由「彩色圆角高亮胶囊/底色块 + 普通文字」组合而成的标题，如「[搜索图标 浏览快速，] 当属 / Google Chrome」或「使用 [镜头图标 智能镜头] / 搜索眼前所见」）请合并为一个 role="headline" 项，并用 \\n 保留原视觉分行。
+   - **若主/副标题中含有彩色高亮胶囊/底色块及其内嵌图标**，务必在 reason 中明确注明「哪一行的哪段词位于彩色高亮胶囊内、是否含内嵌图标」（例如：「主标题；第1行「智能镜头」位于蓝色高亮胶囊内且左侧含镜头图标，翻译时保持该核心概念在第1行」）。
+   - 副标题标为 role="subtitle"；悬浮角标/引导气泡标为 role="callout"；应用界面内的标题/按钮/图标标签/资讯卡片/日期标为 role="ui"。
+3. **图标与字段严格拆分、UI 文案不硬换行（极其重要）**：
+   - 不要把按钮、胶囊或标签前后的独立 UI 图标（如 "+" 加号、放大镜、相机/镜头、日历、人数、搜索图标）拼进文字，也不要擅自改写成 "|" 分隔符（例如按钮 "+ Add Memory" 只提取纯文字 "Add Memory"）。
    - 被图标或明显空白隔开的独立信息字段（例如日期 "Jun 18 – Jun 24, 2026" 与人数 "3 Travellers"）必须拆分成**两条独立的 textItems**，严禁合并成一条。
-   - 非主标题的短小徽章文字（如日历圆圈内的 "Jun 18"）用空格连接即可，不要强行插入 \\n 硬换行。
-4. 以下内容务必标记 keepOriginal=true：状态栏时间（如 9:41）、纯数字/价格/版本号、网址 URL（如 https://...）、品牌与第三方平台名（如 Spotify、Apple Music、YouTube、SoundCloud）、虚构人名/歌手名/歌曲名/专辑名等专有名词（如 LUNA WAVES、MIDNIGHT TIDES）。
-5. 带有月份缩写或英文日期的文案（如 "Jun 18 – Jun 24, 2026"、"Jun 18"、"JAN 22"）标记 keepOriginal=false，便于按目标语言本地化；对于混合了通用动作与品牌名的短语（如 "Pre-save on Spotify"），标记 keepOriginal=false，并在 reason 中注明「保留品牌名 Spotify」。`;
+   - 仅 role="headline" 与 role="subtitle" 保留 \\n 视觉分行；**所有 role="ui" / "callout" / "other" 文案（包括图标下方窄列折行标签如「最近打开的标签页」、新闻卡片标题、日历圆圈徽章等）一律拼接为单行纯文本，不要插入 \\n 硬换行**。
+4. 以下内容务必标记 keepOriginal=true：状态栏时间（如 9:41）、纯数字/价格/版本号、网址 URL（如 https://... 或 lens.google.com）、品牌与第三方平台名（如 Google、Spotify、Apple Music、YouTube、Gmail、SoundCloud）、虚构人名/歌手名/歌曲名/专辑名等专有名词。
+5. 带有月份缩写或英文日期的文案（如 "Jun 18 – Jun 24, 2026"、"Jun 18"、"JAN 22"）标记 keepOriginal=false，便于按目标语言本地化；对于混合了通用动作与品牌名的短语（如 "Pre-save on Spotify"、"Google 智能镜头"），标记 keepOriginal=false，并在 reason 中注明需保留的品牌名。`;
 }
 
 /**
@@ -470,28 +473,63 @@ ${JSON.stringify(itemSpecs, null, 2)}
 
 核心翻译与套图一致性规范：
 - role="headline" / "subtitle"（营销主/副标题）：
-  1. **严禁词对词生硬直译**（例如不要把 "Get Pre-Saves Before Release Day" 生硬拼成"抢占预保存"这类非母语病句），必须像母语产品增长团队写的宣传主图一样自然顺口、有传播力（如"新歌上线前\\n提前锁定预约"）。
-  2. **同批套图长度拉齐（极其重要）**：如果待翻译列表里有多张图的 headline，在同一目标语言下，务必让各张图主标题的**总字数和行数尽量一致**（例如中/日/韩均控制在 2 行、每行 4~7 字，视觉长度对称），这样后续生图模型渲染出的整套截图字号才会高度统一！
-  3. 用 \\n 在自然语义断点处给出美观断行（禁止把一个词硬拆成两行）。
-- role="callout" / "ui"（气泡提示、按钮、界面标签、日期、时间单位）：
-  1. 使用目标语言原生应用的地道短语（如"即将上线""已找到歌曲""一键创建""天/时/分/秒"），严格控制字数，避免撑爆按钮或气泡容器。
-  2. 日期与月份（如 "Jun 18"、"Jun 18 – Jun 24, 2026"）按目标语言习惯本地化（如简体中文 "6月18日"、阿拉伯语 "18 يونيو" / "18 – 24 يونيو 2026"）。
-  3. 句子中的知名品牌名（如 Spotify、Apple Music、YouTube、SoundCloud）保持英文原样；不要在纯文字首尾额外添加 "+"、"|" 等装饰符号。
+  1. **严禁词对词生硬直译**，必须像母语产品增长团队写的宣传主图一样自然顺口、有传播力，且必须完整覆盖原行语义（严禁漏译原行中的任何修饰词或连接词导致生图时残留原文）。
+  2. **行内高亮胶囊与分行锚定（极其重要）**：如果 hint 中注明某一行包含「彩色高亮胶囊/底色块」包裹的核心词（例如第1行包含「浏览快速」或「智能镜头」），翻译时务必**保持该核心概念仍在同一行**，切勿将上下两行语序对调导致高亮胶囊错位或丢失（例如「使用 智能镜头\\n搜索眼前所见」优先译为英文 "Use Google Lens\\nSearch what you see"、日语 "Google レンズで\\n目の前を検索"、韩语 "Google 렌즈로\\n눈앞을 바로 검색"、西语 "Usa Google Lens\\nBusca lo que ves"、德语 "Mit Google Lens\\nsuchen, was du siehst"、阿语 "استخدم Google Lens\\nللبحث عما تراه"）。同时去掉胶囊短语末尾多余的中文逗号或顿号（不要译成 "Fast Browsing," 这种孤立逗号结尾）。
+  3. **同批套图长度拉齐（极其重要）**：如果待翻译列表里有多张图的 headline，在同一目标语言下，务必让各张图主标题的**总字数和行数尽量对称一致**，这样后续生图模型渲染出的整套截图字号才会高度统一。
+  4. 用 \\n 在自然语义断点处给出美观断行（禁止把一个词硬拆成两行）。
+- role="callout" / "ui"（气泡提示、按钮、图标下方短标签、界面标签、资讯卡片、日期）：
+  1. **严禁对 ui / callout / other 插入 \\n 换行符**，全部输出单行文本。
+  2. **窄空间极致简练（极其重要）**：图标下方短标签、底部导航栏和胶囊按钮空间极窄，务必选用目标语言原生应用中最简短地道的常用词（字数尽量贴近原文视觉宽度），严禁译成冗长短语撑爆列宽或导致小字糊成一团（例如德语「最近打开的标签页」优先用 "Letzte Tabs" 而非 "Zuletzt geöffnete Tabs"；阿拉伯语「书签」优先用 "المفضلة" 或 "الإشارات" 而非 "الإشارات المرجعية"、「最近打开的标签页」用 "أحدث التبويبات" 而非 "علامات التبويب المفتوحة مؤخرا"）。
+  3. **实体与百科名称准确简短**：动植物、商品、地点等视觉识别结果标签应采用目标语言最常见、简短的通用名（例如日语「红姜」用 "レッドジンジャー"、「山姜」用 "ゲットウ"，避免生僻超长片假名）；官方栏目专名（如 Google 官方博客「关键词」）简短处理或保留 "Keyword"，避免冗长直译。
+  4. 日期与月份（如 "Jun 18"、"Jun 18 – Jun 24, 2026"）按目标语言习惯本地化（如简体中文 "6月18日"、阿拉伯语 "18 يونيو" / "18 – 24 يونيو 2026"）。
+  5. 句子中的知名品牌名（如 Google、Chrome、Lens、Spotify、Apple Music、YouTube、Gmail）按目标市场官方习惯保留或规范音译（如 Google Chrome 保持英文原样）；不要在纯文字首尾额外添加 "+"、"|" 等装饰符号。
 - 繁体中文 (zh-TW) 请使用台湾/香港地区自然用词与标准繁体字形。
 - 阿拉伯语 (ar) / 希伯来语 (he) / 乌尔都语 (ur) 专项规范：
-  1. 严格遵守标准正字法（例如阿拉伯语介词拼写为 "إلى" 而非 "إلي"，"ذكرى" 末尾使用 ألف مقصورة "ى" 而非 "ي"，地名采用当地常见标准音译如 "Santorini"→"سانتوريني"、"Oia"→"أويا"）。
-  2. 阿拉伯语中数字与名词组合按自然语序写作「数字在前、名词在后」（如 "3 Travellers" → "3 مسافرين"）；若原短语含方向箭头（如 "View All →"），镜像为 "←"（如 "عرض الكل ←"）。
-  3. 严禁在译文首尾附加 "+"、"|" 等中性双向符号，防止生图模型在 RTL 双向排版时重复渲染符号。
+  1. **严禁添加可选标音符号（تشكيل / tashkeel）**：阿拉伯语一律输出干净的无音符现代标准拼写，禁止使用 shadda (ّ)、tanwin (ً ٌ ٍ) 及短元音符号（例如写 "تصفح"、"عما"、"مؤخرا"、"نسهل" 而非 "تصفّح"、"عمّا"、"مؤخرًا"、"نسهّل"），防止生图模型在小字渲染时产生笔画粘连畸变。
+  2. 严格遵守标准正字法（例如阿拉伯语介词拼写为 "إلى" 而非 "إلي"，"ذكرى" 末尾使用 ألف مقصورة "ى" 而非 "ي"，地名采用当地常见标准音译）。
+  3. 阿拉伯语中数字与名词组合按自然语序写作「数字在前、名词在后」（如 "3 Travellers" → "3 مسافرين"）；若原短语含方向箭头（如 "View All →"），镜像为 "←"（如 "عرض الكل ←"）。
+  4. 严禁在译文首尾附加 "+"、"|" 等中性双向符号，防止生图模型在 RTL 双向排版时重复渲染符号。
 ${extraRules.join('\n')}
 
 请严格返回一个合法 JSON 对象（不要输出 Markdown 代码块或任何解释），结构如下：
 {
   "translations": {
     "<语言code>": {
-      "<item.id>": "译文（多行标题用 \\n 分行）"
+      "<item.id>": "译文（仅主/副标题用 \\n 分行，其余 UI 项保持单行）"
     }
   }
 }`;
+}
+
+/**
+ * Strip optional Arabic tashkeel / harakat diacritics (U+064B..U+065F, U+0670)
+ * which frequently cause glyph smearing and misspellings in image generation models.
+ */
+function stripArabicDiacritics(str) {
+  return String(str || '').replace(/[\u064B-\u065F\u0670]/g, '');
+}
+
+/**
+ * Collapse internal line breaks cleanly into a single line:
+ * joins adjacent CJK characters without inserting an artificial space,
+ * and joins Latin/Arabic/other words with a single space.
+ */
+function collapseLineBreaks(str) {
+  const parts = String(str || '')
+    .split(/\r?\n+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (parts.length <= 1) return parts[0] || '';
+  let acc = parts[0];
+  for (let i = 1; i < parts.length; i++) {
+    const prevLast = acc.slice(-1);
+    const nextFirst = parts[i].slice(0, 1);
+    const isBothCjk =
+      /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/.test(prevLast) &&
+      /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/.test(nextFirst);
+    acc += (isBothCjk ? '' : ' ') + parts[i];
+  }
+  return acc;
 }
 
 /**
@@ -500,10 +538,11 @@ ${extraRules.join('\n')}
  *    so RTL Bidi rendering never duplicates the symbol on both ends while the original icon stays intact.
  * 2. If a composite string joined by "|" keeps one side completely unchanged (e.g. English date + translated count),
  *    split out the unchanged segment into keepTerms and only replace the changed segment.
+ * 3. For RTL languages, strip optional Arabic tashkeel diacritics to prevent small-text glyph distortion.
  */
 function sanitizeLockedPair(srcClean, tgtClean, isRtl, extraKeepTerms) {
   let src = srcClean;
-  let tgt = tgtClean;
+  let tgt = isRtl ? stripArabicDiacritics(tgtClean) : tgtClean;
 
   // Split composite "|" strings when one segment is identical on both sides
   if (src.includes('|') && tgt.includes('|')) {
@@ -559,6 +598,8 @@ export function buildLockedTranslationPrompt({
 
   const headlinePairs = [];
   const otherPairs = [];
+  let hasHeadlineVisualBadge = false;
+
   for (const pair of Array.isArray(translations) ? translations : []) {
     if (!pair || !pair.source || !pair.target) continue;
     const rawSrc = String(pair.source).replace(/\r\n/g, '\n').trim();
@@ -571,16 +612,39 @@ export function buildLockedTranslationPrompt({
       extraKeepFromPairs
     );
     if (!srcClean || !tgtClean || srcClean === tgtClean) continue;
-    const formattedSrc = srcClean.replace(/\n+/g, ' / ');
-    const formattedTgt = tgtClean.replace(/\n+/g, ' / ');
-    const line =
-      tgtClean.includes('\n')
-        ? `  - "${formattedSrc}" → "${formattedTgt}"（请按 "/" 处分成 ${tgtClean.split('\n').filter(Boolean).length} 行排版）`
-        : `  - "${formattedSrc}" → "${formattedTgt}"`;
-    if (pair.role === 'headline' || pair.role === 'subtitle') {
-      headlinePairs.push(line);
+
+    const isHeadlineRole = pair.role === 'headline' || pair.role === 'subtitle';
+    if (isHeadlineRole) {
+      const styleNote = String(pair.styleNote || '').trim();
+      const hasPillHint = /(胶囊|高亮|色块|底色|徽章|图标)/.test(styleNote);
+      if (hasPillHint) hasHeadlineVisualBadge = true;
+
+      const srcLines = srcClean.split(/\n+/).map((s) => s.trim()).filter(Boolean);
+      const tgtLines = tgtClean.split(/\n+/).map((s) => s.trim()).filter(Boolean);
+      const srcDesc =
+        srcLines.length > 1
+          ? srcLines.map((l, i) => `第${i + 1}行"${l}"`).join('，')
+          : `"${srcLines[0] || srcClean}"`;
+      const pillSuffix = hasPillHint
+        ? '（完全清空原行胶囊内外的全部旧字，本行译文仅渲染一次、严禁在胶囊内外重复出现同一短语或残留原字；完整保留原彩色高亮胶囊底色与内嵌图标，并随对应译文长度自适应胶囊宽度）'
+        : '';
+
+      if (tgtLines.length > 1) {
+        const tgtDesc = tgtLines.map((l, i) => `第${i + 1}行 "${l}"`).join('，');
+        headlinePairs.push(
+          `  - 原标题（${srcDesc}）→ 彻底替换为 ${tgtLines.length} 行：${tgtDesc}${pillSuffix}`
+        );
+      } else {
+        headlinePairs.push(
+          `  - 原标题（${srcDesc}）→ 彻底替换为 "${tgtLines[0] || tgtClean}"${pillSuffix}`
+        );
+      }
     } else {
-      otherPairs.push(line);
+      // Collapse line breaks for UI/callout/other items so no "/" separator is ever drawn literally
+      const srcFlat = collapseLineBreaks(srcClean);
+      const tgtFlat = collapseLineBreaks(tgtClean);
+      if (!srcFlat || !tgtFlat || srcFlat === tgtFlat) continue;
+      otherPairs.push(`  - "${srcFlat}" → "${tgtFlat}"`);
     }
   }
 
@@ -591,7 +655,7 @@ export function buildLockedTranslationPrompt({
         ...(Array.isArray(keepOriginalTerms) ? keepOriginalTerms : []),
         ...extraKeepFromPairs,
       ]
-        .map((t) => String(t || '').replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim())
+        .map((t) => collapseLineBreaks(t).replace(/\s+/g, ' ').trim())
         .filter(Boolean)
     )
   );
@@ -608,33 +672,37 @@ export function buildLockedTranslationPrompt({
 
   if (headlinePairs.length > 0) {
     lines.push(
-      `${idx++}. 主/副营销标题严格替换（逐字精准渲染，禁止自行改词、漏字或错字）：\n${headlinePairs.join('\n')}`
+      `${idx++}. 主/副营销标题严格替换（彻底擦除原主标题全部旧字，严禁残留任何源语言字词，逐字精准渲染，禁止自行改词、漏行、重复词或错字）：\n${headlinePairs.join('\n')}`
     );
   }
 
   if (otherPairs.length > 0) {
     lines.push(
-      `${idx++}. 界面与说明文字严格替换（逐字精准渲染，禁止自行改词、漏字或错字）：\n${otherPairs.join('\n')}`
+      `${idx++}. 界面与说明文字严格原位替换（每条原文仅在其原本精确位置一对一替换，严禁与相邻图标或标签错位串行，原旧字须彻底擦除无残留，禁止画出多余斜杠或符号）：\n${otherPairs.join('\n')}`
     );
   }
 
   if (keepTerms.length > 0) {
     lines.push(
-      `${idx++}. 强制保留原文（严禁翻译或修改）：以下内容保持原图拼写、大小写、数字及样式完全不变：${keepTerms.slice(0, 16).map((t) => `"${t}"`).join('、')}。`
+      `${idx++}. 强制保留原文（严禁翻译、覆盖或错位）：以下内容保持原位置、原拼写、大小写、数字及样式完全不变：${keepTerms.slice(0, 16).map((t) => `"${t}"`).join('、')}。`
     );
   }
 
   const alignmentClause = isRtl ? '' : '、对齐方式';
+  const pillPreservationClause = hasHeadlineVisualBadge
+    ? '；原标题内的彩色高亮胶囊/底色块与内嵌图标（如搜索、相机/镜头等图标）须完整保留并随译文长度自然调整宽度，绝不删除图标或丢失胶囊底色'
+    : '；若标题或标签含彩色高亮胶囊及内嵌图标，须保留原胶囊样式与图标并随译文自适应宽度';
+
   lines.push(
-    `${idx++}. 字体与视觉一致性：严格延续原图字体风格、饱满厚重的字重层级、文字颜色${alignmentClause}及描边/阴影效果；同一行及同级标题必须字号完全一致、笔画清晰饱满无畸变，优先按上方标注的分行断句，不要随意缩小或放大字号；按钮与悬浮气泡内文字须完整居中容纳于原控件安全区内。`,
-    `${idx++}. 画面保真：仅替换上述指定文字，原文字擦除后的区域用周围背景的原始渐变与纹理自然无缝填充；100% 保持原图的画幅比例、构图边缘、设备外观、UI 边框、人数与状态栏图标、插画与整体光影色彩不变。`
+    `${idx++}. 字体与视觉一致性：严格延续原图字体风格、饱满厚重的字重层级、文字颜色${alignmentClause}及描边/阴影效果；同一行及同级标题必须字号完全一致、笔画清晰饱满无畸变，严禁随意放大缩小字号${pillPreservationClause}；图标下方短标签、按钮与悬浮气泡内文字须完整居中容纳于原控件安全区内（必要时在控件宽内自然换行，不溢出不压迫邻项）。`,
+    `${idx++}. 画面保真：仅替换上述指定文字，原文字擦除后的区域用周围背景的原始渐变与纹理自然无缝填充；100% 保持原图的画幅比例、构图边缘、设备外观、UI 组件边框、状态栏、按钮与标题内嵌图标、插画与整体光影色彩不变。`
   );
 
   if (code === 'zh-TW') {
     lines.push(`${idx++}. 字形规范：统一采用标准繁体中文传统字形。`);
   } else if (isRtl) {
     lines.push(
-      `${idx++}. RTL 排版适配：${cleanName}为从右向左（RTL）书写语言，请确保所有连写笔画清晰准确、无断笔、无粘连畸变、严禁混入英文字母残留，文本框内文字自右向左自然对齐排版。`
+      `${idx++}. RTL 排版适配：${cleanName}为从右向左（RTL）书写语言，请确保所有字母连写笔画清晰准确、无多余标音点画、无断笔或粘连畸变、严禁混入源语言残字或错拼字母，文本框内文字自右向左自然对齐排版。`
     );
   }
 

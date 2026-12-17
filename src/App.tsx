@@ -1122,6 +1122,9 @@ export function App() {
                   source: item.text,
                   target,
                   role: item.role,
+                  ...(item.reason && (item.role === 'headline' || item.role === 'subtitle')
+                    ? { styleNote: item.reason }
+                    : {}),
                 });
               } else {
                 keepOriginalTerms.push(item.text);

@@ -25,6 +25,7 @@ export interface LockedTranslationPair {
   source: string;
   target: string;
   role: ExtractedTextRole;
+  styleNote?: string;
 }
 
 export interface LockedTranslationPlan {
