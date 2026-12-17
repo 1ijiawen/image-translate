@@ -428,7 +428,8 @@ export function buildExtractTextsPrompt() {
    - 被图标或明显空白隔开的独立信息字段（例如日期 "Jun 18 – Jun 24, 2026" 与人数 "3 Travellers"）必须拆分成**两条独立的 textItems**，严禁合并成一条。
    - 仅 role="headline" 与 role="subtitle" 保留 \\n 视觉分行；**所有 role="ui" / "callout" / "other" 文案（包括图标下方窄列折行标签如「最近打开的标签页」、新闻卡片标题、日历圆圈徽章等）一律拼接为单行纯文本，不要插入 \\n 硬换行**。
 4. 以下内容务必标记 keepOriginal=true：状态栏时间（如 9:41）、纯数字/价格/版本号、网址 URL（如 https://... 或 lens.google.com）、品牌与第三方平台名（如 Google、Spotify、Apple Music、YouTube、Gmail、SoundCloud）、虚构人名/歌手名/歌曲名/专辑名等专有名词。
-5. 带有月份缩写或英文日期的文案（如 "Jun 18 – Jun 24, 2026"、"Jun 18"、"JAN 22"）标记 keepOriginal=false，便于按目标语言本地化；对于混合了通用动作与品牌名的短语（如 "Pre-save on Spotify"、"Google 智能镜头"），标记 keepOriginal=false，并在 reason 中注明需保留的品牌名。`;
+5. 带有月份缩写或英文日期的文案（如 "Jun 18 – Jun 24, 2026"、"Jun 18"、"JAN 22"）标记 keepOriginal=false，便于按目标语言本地化；对于混合了通用动作与品牌名的短语（如 "Pre-save on Spotify"、"Google 智能镜头"），标记 keepOriginal=false，并在 reason 中注明需保留的品牌名。
+6. **JSON 转义规范（极其重要）**：所有字符串值（appContext / text / reason）内部若需引用词语，优先使用「」替代英文双引号；若原文确实含英文双引号（"）或换行，必须严格转义为 \\" 与 \\n，严禁输出未转义的英文双引号。`;
 }
 
 /**
@@ -491,7 +492,7 @@ ${JSON.stringify(itemSpecs, null, 2)}
   4. 严禁在译文首尾附加 "+"、"|" 等中性双向符号，防止生图模型在 RTL 双向排版时重复渲染符号。
 ${extraRules.join('\n')}
 
-请严格返回一个合法 JSON 对象（不要输出 Markdown 代码块或任何解释），结构如下：
+请严格返回一个合法 JSON 对象（不要输出 Markdown 代码块或任何解释；所有译文字符串内严禁出现未转义英文双引号 " 或原始换行，内部引号须转义为 \\" 或改用弯引号/书名号，主/副标题换行须写为 \\n），结构如下：
 {
   "translations": {
     "<语言code>": {

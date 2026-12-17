@@ -882,22 +882,206 @@ export async function testDoubaoVisionModel({ apiKey, baseUrl, visionModel }) {
   }
 }
 
-function parseJsonFromChatText(rawText) {
+function skipJsonWs(str, idx) {
+  let i = idx;
+  while (i < str.length && /\s/.test(str[i])) i++;
+  return i;
+}
+
+/**
+ * Repair common LLM JSON formatting defects (unescaped inner quotes, literal control chars
+ * inside strings, and trailing commas outside strings) using a JSON-aware state machine.
+ */
+function repairJsonCandidate(input) {
+  const str = String(input || '');
+  const stack = [];
+  let out = '';
+  let inString = false;
+  let stringRole = 'value';
+  let i = 0;
+
+  while (i < str.length) {
+    const ch = str[i];
+
+    if (!inString) {
+      if (ch === '{') {
+        stack.push({ type: 'object', expecting: 'key' });
+        out += ch;
+      } else if (ch === '[') {
+        stack.push({ type: 'array', expecting: 'value' });
+        out += ch;
+      } else if (ch === '}' || ch === ']') {
+        // Strip trailing comma immediately preceding a closing brace/bracket
+        out = out.replace(/,\s*$/, '');
+        stack.pop();
+        if (stack.length > 0) {
+          stack[stack.length - 1].expecting = 'comma';
+        }
+        out += ch;
+      } else if (ch === ':') {
+        if (stack.length > 0 && stack[stack.length - 1].type === 'object') {
+          stack[stack.length - 1].expecting = 'value';
+        }
+        out += ch;
+      } else if (ch === ',') {
+        if (stack.length > 0) {
+          const top = stack[stack.length - 1];
+          top.expecting = top.type === 'object' ? 'key' : 'value';
+        }
+        out += ch;
+      } else if (ch === '"') {
+        inString = true;
+        const top = stack[stack.length - 1];
+        stringRole = top && top.type === 'object' && top.expecting === 'key' ? 'key' : 'value';
+        out += ch;
+      } else {
+        out += ch;
+      }
+      i++;
+      continue;
+    }
+
+    // Inside string
+    if (ch === '\\') {
+      if (i + 1 < str.length) {
+        out += ch + str[i + 1];
+        i += 2;
+      } else {
+        out += '\\\\';
+        i++;
+      }
+      continue;
+    }
+
+    if (ch === '\n') {
+      out += '\\n';
+      i++;
+      continue;
+    }
+    if (ch === '\r') {
+      if (str[i + 1] !== '\n') out += '\\n';
+      i++;
+      continue;
+    }
+    if (ch === '\t') {
+      out += '\\t';
+      i++;
+      continue;
+    }
+    if (ch.charCodeAt(0) < 0x20) {
+      i++;
+      continue;
+    }
+
+    if (ch === '"') {
+      const nextIdx = skipJsonWs(str, i + 1);
+      const nextChar = nextIdx < str.length ? str[nextIdx] : '';
+      const top = stack[stack.length - 1];
+      let shouldClose = false;
+
+      if (stringRole === 'key') {
+        shouldClose = nextChar === ':';
+      } else if (nextChar === '') {
+        shouldClose = true;
+      } else if (nextChar === '}') {
+        if (top?.type === 'object') {
+          const afterCloseIdx = skipJsonWs(str, nextIdx + 1);
+          const afterClose = afterCloseIdx < str.length ? str[afterCloseIdx] : '';
+          shouldClose = afterClose === '' || ',}]'.includes(afterClose);
+        }
+      } else if (nextChar === ']') {
+        if (top?.type === 'array') {
+          const afterCloseIdx = skipJsonWs(str, nextIdx + 1);
+          const afterClose = afterCloseIdx < str.length ? str[afterCloseIdx] : '';
+          shouldClose = afterClose === '' || ',}]'.includes(afterClose);
+        }
+      } else if (nextChar === ',') {
+        const afterCommaIdx = skipJsonWs(str, nextIdx + 1);
+        const afterComma = afterCommaIdx < str.length ? str[afterCommaIdx] : '';
+        if (top?.type === 'object') {
+          shouldClose = afterComma === '"' || afterComma === '}';
+        } else if (top?.type === 'array') {
+          shouldClose =
+            afterComma === '"' ||
+            afterComma === '{' ||
+            afterComma === '[' ||
+            afterComma === ']' ||
+            afterComma === 't' ||
+            afterComma === 'f' ||
+            afterComma === 'n' ||
+            afterComma === '-' ||
+            (afterComma >= '0' && afterComma <= '9');
+        }
+      }
+
+      if (shouldClose) {
+        inString = false;
+        if (top) {
+          top.expecting = 'comma';
+        }
+        out += '"';
+      } else {
+        out += '\\"';
+      }
+      i++;
+      continue;
+    }
+
+    out += ch;
+    i++;
+  }
+
+  return out;
+}
+
+function buildJsonParseError(err, candidate) {
+  const rawMsg = err instanceof Error ? err.message : String(err || 'JSON 解析失败');
+  const posMatch = rawMsg.match(/position\s+(\d+)/i);
+  if (posMatch) {
+    const pos = Number(posMatch[1]);
+    if (Number.isFinite(pos) && pos >= 0) {
+      const snippet = candidate.slice(Math.max(0, pos - 60), Math.min(candidate.length, pos + 60));
+      console.warn(`[doubao] JSON parse error at ${pos}: ...${snippet}...`);
+    }
+  }
+  const outErr = new Error(`视觉模型返回 JSON 格式异常：${rawMsg}`);
+  outErr.isJsonParseError = true;
+  return outErr;
+}
+
+export function parseJsonFromChatText(rawText) {
   const cleaned = String(rawText || '').trim();
   if (!cleaned) {
-    throw new Error('视觉模型返回空响应');
+    const err = new Error('视觉模型返回空响应');
+    err.isJsonParseError = true;
+    throw err;
   }
   const fenced = cleaned.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  const candidate = fenced ? fenced[1].trim() : cleaned;
+  const candidate = (fenced ? fenced[1] : cleaned).trim();
+
   try {
     return JSON.parse(candidate);
-  } catch {
+  } catch (firstErr) {
     const start = candidate.indexOf('{');
     const end = candidate.lastIndexOf('}');
-    if (start >= 0 && end > start) {
-      return JSON.parse(candidate.slice(start, end + 1));
+    const sliced = start >= 0 && end > start ? candidate.slice(start, end + 1) : candidate;
+
+    if (sliced !== candidate) {
+      try {
+        return JSON.parse(sliced);
+      } catch {
+        // continue to repair
+      }
     }
-    throw new Error(`模型未返回有效 JSON：${cleaned.slice(0, 240)}`);
+
+    try {
+      const repaired = repairJsonCandidate(sliced);
+      const parsed = JSON.parse(repaired);
+      console.warn('[doubao] Repaired malformed JSON output from VLM');
+      return parsed;
+    } catch {
+      throw buildJsonParseError(firstErr, sliced);
+    }
   }
 }
 
@@ -918,14 +1102,8 @@ async function callDoubaoChatJson({
   }
 
   const endpoint = `${normalizeBaseUrl(baseUrl)}/chat/completions`;
-  let payload = {
-    model: resolvedModel,
-    messages,
-    temperature: 0.1,
-    max_tokens: maxTokens,
-    thinking: { type: 'disabled' },
-    response_format: { type: 'json_object' },
-  };
+  let stripThinking = false;
+  let stripResponseFormat = false;
 
   async function postChat(bodyObj) {
     const res = await fetch(endpoint, {
@@ -947,45 +1125,79 @@ async function callDoubaoChatJson({
     return { ok: res.ok, status: res.status, json: parsed, rawText: text };
   }
 
-  let result = await postChat(payload);
+  let lastJsonErr = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const effectiveMaxTokens =
+      attempt === 0 ? maxTokens : Math.min(8192, Math.max(maxTokens * 2, 4096));
+    let payload = {
+      model: resolvedModel,
+      messages,
+      temperature: attempt === 0 ? 0.1 : 0,
+      max_tokens: effectiveMaxTokens,
+      ...(stripThinking ? {} : { thinking: { type: 'disabled' } }),
+      ...(stripResponseFormat ? {} : { response_format: { type: 'json_object' } }),
+    };
 
-  // Strip optional fields if a specific Doubao VLM doesn't accept thinking / response_format
-  for (let retry = 0; retry < 2 && !result.ok && result.status === 400; retry++) {
-    const errMsg = String(result.json?.error?.message || result.json?.message || '');
-    const errCode = String(result.json?.error?.code || '');
-    if (/ModelNotOpen/i.test(errCode)) break;
-    let stripped = false;
-    if (/thinking/i.test(errMsg) && 'thinking' in payload) {
-      const next = { ...payload };
-      delete next.thinking;
-      payload = next;
-      stripped = true;
-    } else if (/response_format|json_object/i.test(errMsg) && 'response_format' in payload) {
-      const next = { ...payload };
-      delete next.response_format;
-      payload = next;
-      stripped = true;
+    let result = await postChat(payload);
+
+    // Strip optional fields if a specific Doubao VLM doesn't accept thinking / response_format
+    for (let retry = 0; retry < 2 && !result.ok && result.status === 400; retry++) {
+      const errMsg = String(result.json?.error?.message || result.json?.message || '');
+      const errCode = String(result.json?.error?.code || '');
+      if (/ModelNotOpen/i.test(errCode)) break;
+      let stripped = false;
+      if (/thinking/i.test(errMsg) && 'thinking' in payload) {
+        stripThinking = true;
+        const next = { ...payload };
+        delete next.thinking;
+        payload = next;
+        stripped = true;
+      } else if (/response_format|json_object/i.test(errMsg) && 'response_format' in payload) {
+        stripResponseFormat = true;
+        const next = { ...payload };
+        delete next.response_format;
+        payload = next;
+        stripped = true;
+      }
+      if (!stripped) break;
+      result = await postChat(payload);
     }
-    if (!stripped) break;
-    result = await postChat(payload);
+
+    if (!result.ok) {
+      const errMsg =
+        result.json?.error?.message || result.json?.message || result.rawText.slice(0, 360);
+      const errCode = result.json?.error?.code || result.status;
+      throw new Error(`豆包视觉分析调用失败 [${errCode}]: ${errMsg}`);
+    }
+
+    const choice = result.json?.choices?.[0];
+    const finishReason = String(choice?.finish_reason || '').toLowerCase();
+    const content = choice?.message?.content;
+    const textContent = Array.isArray(content)
+      ? content.map((part) => (typeof part === 'string' ? part : part?.text || '')).join('\n')
+      : String(content || '');
+
+    try {
+      const parsedJson = parseJsonFromChatText(textContent);
+      if (finishReason === 'length' && attempt === 0) {
+        console.warn(`[doubao] Chat output hit length limit (${effectiveMaxTokens}), retrying with larger max_tokens`);
+        continue;
+      }
+      return {
+        json: parsedJson,
+        model: resolvedModel,
+      };
+    } catch (err) {
+      lastJsonErr = err;
+      if (attempt === 0 && (err?.isJsonParseError || finishReason === 'length')) {
+        console.warn(`[doubao] Retrying chat JSON request after parse failure (finish_reason=${finishReason || 'unknown'})`);
+        continue;
+      }
+      throw err;
+    }
   }
 
-  if (!result.ok) {
-    const errMsg =
-      result.json?.error?.message || result.json?.message || result.rawText.slice(0, 360);
-    const errCode = result.json?.error?.code || result.status;
-    throw new Error(`豆包视觉分析调用失败 [${errCode}]: ${errMsg}`);
-  }
-
-  const content = result.json?.choices?.[0]?.message?.content;
-  const textContent = Array.isArray(content)
-    ? content.map((part) => (typeof part === 'string' ? part : part?.text || '')).join('\n')
-    : String(content || '');
-
-  return {
-    json: parseJsonFromChatText(textContent),
-    model: resolvedModel,
-  };
+  throw lastJsonErr || new Error('视觉模型返回 JSON 解析失败');
 }
 
 /**
@@ -1011,7 +1223,7 @@ export async function extractTextsWithDoubao({
         ],
       },
     ],
-    maxTokens: 2000,
+    maxTokens: 4096,
     timeoutMs: 60000,
   });
 
@@ -1065,16 +1277,16 @@ export async function translateTextsWithDoubao({
     return { translations: {}, model: visionModel || '' };
   }
 
-  const CHUNK_SIZE = 5;
+  const chunkSize = Math.max(1, Math.min(5, Math.floor(60 / Math.max(1, cleanItems.length))));
   const chunks = [];
-  for (let i = 0; i < cleanLangs.length; i += CHUNK_SIZE) {
-    chunks.push(cleanLangs.slice(i, i + CHUNK_SIZE));
+  for (let i = 0; i < cleanLangs.length; i += chunkSize) {
+    chunks.push(cleanLangs.slice(i, i + chunkSize));
   }
 
   const mergedTranslations = {};
   let usedModel = visionModel || '';
 
-  const chunkResults = await runWithBoundedConcurrency(chunks, 2, async (langChunk) => {
+  const chunkResults = await runWithBoundedConcurrency(chunks, 3, async (langChunk) => {
     const prompt = buildTranslateTextsPrompt({
       items: cleanItems,
       targetLanguages: langChunk,
@@ -1086,7 +1298,7 @@ export async function translateTextsWithDoubao({
       baseUrl,
       visionModel,
       messages: [{ role: 'user', content: prompt }],
-      maxTokens: 3200,
+      maxTokens: 4096,
       timeoutMs: 60000,
     });
     usedModel = model || usedModel;
