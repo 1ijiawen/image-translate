@@ -14,7 +14,6 @@ import {
 } from 'lucide-react';
 import type {
   CardEditConfig,
-  FineTuningPreset,
   LanguagePreset,
   RemoteModelItem,
   ResolutionTier,
@@ -38,10 +37,8 @@ import {
   findLanguageByCode,
 } from '../data/languages';
 import { areLangCodeSetsEqual } from '../utils/languagePresets';
-import {
-  areCustomPromptsEqual,
-  MAX_CUSTOM_PROMPT_LENGTH,
-} from '../utils/fineTuningPresets';
+
+const MAX_CUSTOM_PROMPT_LENGTH = 500;
 
 interface ControlPanelProps {
   fileInputRef: React.RefObject<HTMLInputElement | null>;
@@ -88,15 +85,8 @@ interface ControlPanelProps {
   onMatchSourceSizeChange: (val: boolean) => void;
   sizeFitMode: SizeFitMode;
   onSizeFitModeChange: (mode: SizeFitMode) => void;
-  countPerPair: number;
-  onCountPerPairChange: (n: number) => void;
   customPrompt: string;
   onCustomPromptChange: (val: string) => void;
-  fineTuningPresets: FineTuningPreset[];
-  onApplyFineTuningPreset: (preset: FineTuningPreset) => void;
-  onOpenCreateFineTuningPreset: (prefillCurrent: boolean) => void;
-  onOpenEditFineTuningPreset: (preset: FineTuningPreset) => void;
-  onOpenManageFineTuningPresets: () => void;
   isGenerating: boolean;
   progressText: string;
   onGenerate: () => void;
@@ -160,15 +150,8 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
   onMatchSourceSizeChange,
   sizeFitMode,
   onSizeFitModeChange,
-  countPerPair,
-  onCountPerPairChange,
   customPrompt,
   onCustomPromptChange,
-  fineTuningPresets,
-  onApplyFineTuningPreset,
-  onOpenCreateFineTuningPreset,
-  onOpenEditFineTuningPreset,
-  onOpenManageFineTuningPresets,
   isGenerating,
   progressText,
   onGenerate,
@@ -326,7 +309,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
   const totalGenerateCount = isCardEditMode
     ? 1
     : sourceImages.length > 0 && selectedLangCodes.length > 0
-      ? (isManyToOne ? sourceImages.length : 1) * selectedLangCodes.length * countPerPair
+      ? (isManyToOne ? sourceImages.length : 1) * selectedLangCodes.length
       : 0;
   const reachedMaxLang = selectedLangCodes.length >= MAX_SELECTED_LANGUAGES;
   const hasMatchingPreset = useMemo(
@@ -334,12 +317,6 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
       selectedLangCodes.length > 0 &&
       languagePresets.some((p) => areLangCodeSetsEqual(p.langCodes, selectedLangCodes)),
     [languagePresets, selectedLangCodes]
-  );
-  const hasMatchingFineTuningPreset = useMemo(
-    () =>
-      hasCustomPrompt &&
-      fineTuningPresets.some((p) => areCustomPromptsEqual(p.customPrompt, effectiveCustomPrompt)),
-    [fineTuningPresets, hasCustomPrompt, effectiveCustomPrompt]
   );
   const activeModelInsight = useMemo(
     () => (effectiveModel ? getModelInsight(effectiveModel) : null),
@@ -370,7 +347,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
         : sourceImage
           ? [sourceImage]
           : [];
-    const perLangMultiplier = isCardEditMode ? 1 : selectedLangCodes.length * countPerPair;
+    const perLangMultiplier = isCardEditMode ? 1 : selectedLangCodes.length;
     let totalBytes = 0;
     for (const img of targetImages) {
       const fmt = inferImageFormatFromSource(img.dataUri, img.name);
@@ -398,7 +375,6 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
     sourceImages,
     sourceImage,
     selectedLangCodes.length,
-    countPerPair,
     effectiveResolution,
   ]);
 
@@ -480,7 +456,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
   };
 
   return (
-    <aside className="w-full lg:w-[308px] xl:w-[332px] bg-white border-t lg:border-t-0 lg:border-l border-[#E5E5E0] flex flex-col shrink-0 lg:h-full lg:overflow-hidden">
+    <aside className="w-full lg:w-[316px] xl:w-[336px] bg-white/95 border-t border-[#DFECEA] lg:rounded-[22px] lg:border lg:border-[#DCECE8] lg:shadow-[0_20px_48px_-34px_rgba(12,104,85,0.4)] flex flex-col shrink-0 lg:h-full lg:overflow-hidden">
       <input
         ref={fileInputRef}
         type="file"
@@ -500,17 +476,15 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
 
       {/* Panel Header - aligns horizontally with Left Sidebar & Center Toolbar */}
       <div
-        className={`h-11 px-4 border-b flex items-center justify-between gap-2 shrink-0 select-none ${
-          isCardEditMode ? 'bg-[#F5FAF9] border-[#CBE3DF]' : 'border-[#EFEFEC]'
+        className={`h-[52px] px-4 border-b flex items-center justify-between gap-2 shrink-0 select-none ${
+          isCardEditMode
+            ? 'bg-gradient-to-r from-emerald-50 to-white border-[#A9E7D0]'
+            : 'bg-gradient-to-r from-white to-[#F8FCFA] border-[#E8F2F0]'
         }`}
       >
         <div className="flex items-center gap-2 min-w-0">
-          <span
-            className={`w-[3px] h-3.5 rounded-full shrink-0 ${
-              isCardEditMode ? 'bg-[#0F766E]' : 'bg-[#18181B]'
-            }`}
-          />
-          <span className="text-[12.5px] font-semibold text-[#18181B] truncate">
+          <span className="w-1.5 h-4 rounded-full bg-gradient-to-b from-emerald-400 to-emerald-500 shrink-0 shadow-[0_2px_6px_rgba(20,184,139,0.35)]" />
+          <span className="text-[13px] font-semibold text-[#1E4340] truncate">
             {isCardEditMode ? '单卡重绘配置' : '翻译配置'}
           </span>
         </div>
@@ -520,13 +494,13 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
             disabled={isGenerating}
             onClick={() => onClearSelectedCard?.()}
             title="退出单卡编辑，返回项目配置"
-            className="px-2 py-1 rounded-md text-[11.5px] font-medium text-[#0F766E] hover:bg-teal-100/60 inline-flex items-center gap-1 shrink-0 cursor-pointer disabled:opacity-40"
+            className="px-2 py-1 rounded-lg text-[11.5px] font-medium text-[#078463] hover:bg-emerald-100/60 inline-flex items-center gap-1 shrink-0 cursor-pointer disabled:opacity-40"
           >
             <X className="w-3.5 h-3.5" />
             <span>退出</span>
           </button>
         ) : (
-          <span className="text-[11px] font-mono tabular-nums text-[#71717A] truncate">
+          <span className="text-[10.5px] font-mono font-semibold tabular-nums text-[#078463] bg-emerald-50 border border-emerald-100 rounded-full px-2 py-0.5 truncate">
             {selectedLangCodes.length > 0
               ? `${selectedLangCodes.length} 语种 · ${resolution}`
               : resolution}
@@ -538,14 +512,14 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
         {isCardEditMode && selectedCard ? (
           <>
             {/* Selected Card Banner */}
-            <div className="rounded-xl border border-[#CBE3DF] bg-[#F5FAF9]/85 px-3 py-2.5 space-y-1">
+            <div className="rounded-2xl border border-[#A9E7D0] bg-gradient-to-br from-emerald-50 to-white px-3.5 py-3 space-y-1 shadow-[0_10px_24px_-22px_rgba(8,132,99,0.42)]">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[12px] font-semibold text-[#0F766E]">
+                <span className="text-[12px] font-semibold text-[#078463]">
                   单卡微调重绘
                 </span>
-                <span className="text-[10.5px] text-[#52524E]">重绘后覆盖原图</span>
+                <span className="text-[10.5px] text-[#3F605C]">重绘后覆盖原图</span>
               </div>
-              <p className="text-[11px] text-[#52524E] leading-snug">
+              <p className="text-[11px] text-[#3F605C] leading-snug">
                 已自动载入该卡片生成时的参数；源图、目标语言与生成张数已锁定，可调整模型、分辨率与补充要求后覆盖重绘。
               </p>
             </div>
@@ -554,10 +528,10 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
             {cardSourceImage && (
               <section>
                 <div className="flex items-center justify-between mb-2">
-                  <span className="text-[12px] font-semibold uppercase tracking-wider text-[#71717A]">
+                  <span className="studio-section-title">
                     源图片
                   </span>
-                  <span className="inline-flex items-center gap-1 text-[10.5px] text-[#71717A]">
+                  <span className="inline-flex items-center gap-1 text-[10.5px] text-[#657E7C]">
                     <Lock className="w-3 h-3" />
                     已锁定
                   </span>
@@ -573,9 +547,9 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                     }
                   }}
                   title="点击放大查看原图详情"
-                  className="group p-2.5 flex items-center gap-3 rounded-xl border border-[#E5E5E0] bg-[#FAFAF8] hover:bg-white transition-colors cursor-pointer"
+                  className="group p-2.5 flex items-center gap-3 rounded-xl border border-[#DFECEA] bg-[#F8FBFA] hover:bg-white transition-colors cursor-pointer"
                 >
-                  <div className="relative w-11 h-11 rounded-lg overflow-hidden border border-[#E5E5E0] bg-white shrink-0">
+                  <div className="relative w-11 h-11 rounded-lg overflow-hidden border border-[#DFECEA] bg-white shrink-0">
                     <img
                       src={cardSourceImage.dataUri}
                       alt={cardSourceImage.name}
@@ -586,10 +560,10 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                     </span>
                   </div>
                   <div className="min-w-0 flex-1">
-                    <div className="text-[12.5px] font-medium text-[#18181B] truncate group-hover:text-[#0F766E]">
+                    <div className="text-[12.5px] font-medium text-[#142B2B] truncate group-hover:text-[#078463]">
                       {cardSourceImage.name}
                     </div>
-                    <div className="text-[11px] font-mono text-[#71717A] mt-0.5">
+                    <div className="text-[11px] font-mono text-[#657E7C] mt-0.5">
                       {cardSourceImage.width > 0 && cardSourceImage.height > 0
                         ? `${cardSourceImage.width} × ${cardSourceImage.height}`
                         : '原图'}
@@ -602,29 +576,29 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
             {/* Locked Target Language */}
             <section>
               <div className="flex items-center justify-between mb-2">
-                <span className="text-[12px] font-semibold uppercase tracking-wider text-[#71717A]">
+                <span className="studio-section-title">
                   目标语言
                 </span>
-                <span className="inline-flex items-center gap-1 text-[10.5px] text-[#71717A]">
+                <span className="inline-flex items-center gap-1 text-[10.5px] text-[#657E7C]">
                   <Lock className="w-3 h-3" />
                   仅限当前语种
                 </span>
               </div>
-              <div className="px-3 py-2 rounded-xl border border-[#CBE3DF] bg-[#F5FAF9]/75 flex items-center justify-between gap-2">
+              <div className="px-3 py-2 rounded-xl border border-[#A9E7D0] bg-[#F0FBF6]/75 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#0F766E] shrink-0" />
-                  <span className="text-[12.5px] font-semibold text-[#18181B] truncate">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#078463] shrink-0" />
+                  <span className="text-[12.5px] font-semibold text-[#142B2B] truncate">
                     {selectedCard.language.name}
                   </span>
                   {selectedCard.language.nativeName &&
                     selectedCard.language.nativeName !== selectedCard.language.name && (
-                      <span className="text-[11.5px] text-[#71717A] truncate">
+                      <span className="text-[11.5px] text-[#657E7C] truncate">
                         {selectedCard.language.nativeName}
                       </span>
                     )}
                 </div>
                 {selectedCard.variantIndex > 1 && (
-                  <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-white border border-[#E5E5E0] text-[#52524E] shrink-0">
+                  <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-white border border-[#DFECEA] text-[#3F605C] shrink-0">
                     #{selectedCard.variantIndex}
                   </span>
                 )}
@@ -634,15 +608,15 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
         ) : (
           <>
             {/* Mode Switcher: Single Image vs Multi-Image */}
-            <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#F4F4F2] border border-[#EAEAE5]">
+            <div className="grid grid-cols-2 gap-1.5 p-1.5 rounded-2xl bg-gradient-to-r from-[#F1F6F5] to-[#EEF8F4] border border-[#DCEEE8]">
               <button
                 type="button"
                 disabled={isGenerating}
                 onClick={() => onModeChange('one-to-many')}
-                className={`py-1.5 px-2 rounded-lg text-[12px] font-medium transition-all cursor-pointer disabled:cursor-not-allowed ${
+                className={`py-2 px-2 rounded-xl text-[12.5px] font-medium transition-all cursor-pointer disabled:cursor-not-allowed ${
                   !isManyToOne
-                    ? 'bg-white text-[#18181B] shadow-2xs font-semibold'
-                    : 'text-[#71717A] hover:text-[#18181B]'
+                    ? 'bg-white text-[#078463] shadow-[0_5px_14px_-10px_rgba(8,132,99,0.4)] ring-1 ring-[#D8EEE7] font-semibold'
+                    : 'text-[#657E7C] hover:text-[#1E4340] hover:bg-white/50'
                 }`}
               >
                 单图模式
@@ -651,10 +625,10 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                 type="button"
                 disabled={isGenerating}
                 onClick={() => onModeChange('many-to-one')}
-                className={`py-1.5 px-2 rounded-lg text-[12px] font-medium transition-all cursor-pointer disabled:cursor-not-allowed ${
+                className={`py-2 px-2 rounded-xl text-[12.5px] font-medium transition-all cursor-pointer disabled:cursor-not-allowed ${
                   isManyToOne
-                    ? 'bg-white text-[#18181B] shadow-2xs font-semibold'
-                    : 'text-[#71717A] hover:text-[#18181B]'
+                    ? 'bg-white text-[#078463] shadow-[0_5px_14px_-10px_rgba(8,132,99,0.4)] ring-1 ring-[#D8EEE7] font-semibold'
+                    : 'text-[#657E7C] hover:text-[#1E4340] hover:bg-white/50'
                 }`}
               >
                 多图模式
@@ -666,11 +640,11 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
               <section>
                 <div className="flex items-center justify-between mb-2">
                   <div className="flex items-center gap-1.5">
-                    <span className="text-[12px] font-semibold uppercase tracking-wider text-[#71717A]">
+                    <span className="studio-section-title">
                       源图片
                     </span>
                     {isManyToOne && sourceImages.length > 0 && (
-                      <span className="text-[11px] font-mono tabular-nums px-1.5 py-0.5 rounded bg-[#F4F4F2] text-[#52524E]">
+                      <span className="text-[11px] font-mono tabular-nums px-1.5 py-0.5 rounded bg-[#F1F6F5] text-[#3F605C]">
                         {sourceImages.length}
                       </span>
                     )}
@@ -681,7 +655,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                         type="button"
                         disabled={isGenerating}
                         onClick={() => fileInputRef.current?.click()}
-                        className="text-[#0F766E] hover:underline font-medium inline-flex items-center gap-0.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                        className="text-[#078463] hover:underline font-medium inline-flex items-center gap-0.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                       >
                         <Plus className="w-3 h-3" />
                         添加图片
@@ -691,7 +665,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                           type="button"
                           disabled={isGenerating}
                           onClick={onClearImages}
-                          className="text-[#71717A] hover:text-rose-600 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                          className="text-[#657E7C] hover:text-rose-600 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                         >
                           清空
                         </button>
@@ -702,7 +676,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                       type="button"
                       disabled={isGenerating}
                       onClick={() => fileInputRef.current?.click()}
-                      className="text-[12px] text-[#0F766E] hover:underline font-medium inline-flex items-center gap-1 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                      className="text-[12px] text-[#078463] hover:underline font-medium inline-flex items-center gap-1 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                     >
                       <RefreshCw className="w-3 h-3" />
                       更换图片
@@ -719,8 +693,8 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                   onDrop={handleDrop}
                   className={`rounded-xl border transition-colors ${
                     isDragging
-                      ? 'border-[#0F766E] bg-teal-50/40'
-                      : 'border-[#E5E5E0] bg-[#FAFAF8]'
+                      ? 'border-[#078463] bg-emerald-50/40'
+                      : 'border-[#DFECEA] bg-[#F8FBFA]'
                   }`}
                 >
                   {!isManyToOne && sourceImage ? (
@@ -737,7 +711,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                       title="点击放大查看原图详情"
                       className="group p-2.5 flex items-center gap-3 rounded-xl hover:bg-white/80 transition-colors cursor-pointer"
                     >
-                      <div className="relative w-12 h-12 rounded-lg overflow-hidden border border-[#E5E5E0] bg-white shrink-0">
+                      <div className="relative w-12 h-12 rounded-lg overflow-hidden border border-[#DFECEA] bg-white shrink-0">
                         <img
                           src={sourceImage.dataUri}
                           alt={sourceImage.name}
@@ -748,10 +722,10 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                         </span>
                       </div>
                       <div className="min-w-0 flex-1">
-                        <div className="text-[12.5px] font-medium text-[#18181B] truncate group-hover:text-[#0F766E] transition-colors">
+                        <div className="text-[12.5px] font-medium text-[#142B2B] truncate group-hover:text-[#078463] transition-colors">
                           {sourceImage.name}
                         </div>
-                        <div className="text-[11px] font-mono text-[#71717A] mt-0.5">
+                        <div className="text-[11px] font-mono text-[#657E7C] mt-0.5">
                           {sourceImage.width} × {sourceImage.height}
                         </div>
                       </div>
@@ -763,7 +737,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                           onRemoveImage(sourceImage.id);
                         }}
                         title="移除图片"
-                        className="w-7 h-7 rounded-lg hover:bg-[#EFEFEC] text-[#71717A] hover:text-rose-600 flex items-center justify-center shrink-0 transition-colors cursor-pointer disabled:opacity-40"
+                        className="w-7 h-7 rounded-lg hover:bg-[#E8F2F0] text-[#657E7C] hover:text-rose-600 flex items-center justify-center shrink-0 transition-colors cursor-pointer disabled:opacity-40"
                       >
                         <X className="w-3.5 h-3.5" />
                       </button>
@@ -799,8 +773,8 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                             }
                             className={`group p-1.5 rounded-lg border flex items-center gap-2.5 transition-colors cursor-pointer ${
                               isFocused
-                                ? 'border-[#0F766E] bg-white shadow-2xs'
-                                : 'border-transparent hover:bg-white hover:border-[#E5E5E0]'
+                                ? 'border-[#078463] bg-white shadow-2xs'
+                                : 'border-transparent hover:bg-white hover:border-[#DFECEA]'
                             }`}
                           >
                             <div
@@ -811,7 +785,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                                 }
                               }}
                               title="放大查看原图详情"
-                              className="relative w-10 h-10 rounded-md overflow-hidden border border-[#E5E5E0] bg-white shrink-0"
+                              className="relative w-10 h-10 rounded-md overflow-hidden border border-[#DFECEA] bg-white shrink-0"
                             >
                               <img
                                 src={img.dataUri}
@@ -826,10 +800,10 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                               </span>
                             </div>
                             <div className="min-w-0 flex-1">
-                              <div className="text-[12px] font-medium text-[#18181B] truncate group-hover:text-[#0F766E] transition-colors">
+                              <div className="text-[12px] font-medium text-[#142B2B] truncate group-hover:text-[#078463] transition-colors">
                                 {img.name}
                               </div>
-                              <div className="text-[10.5px] font-mono text-[#71717A] mt-0.5">
+                              <div className="text-[10.5px] font-mono text-[#657E7C] mt-0.5">
                                 {img.width} × {img.height}
                               </div>
                             </div>
@@ -841,7 +815,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                                 onRemoveImage(img.id);
                               }}
                               title="移除此图片"
-                              className="w-6 h-6 rounded-md hover:bg-rose-50 text-[#A1A1AA] hover:text-rose-600 flex items-center justify-center shrink-0 transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
+                              className="w-6 h-6 rounded-md hover:bg-rose-50 text-[#8DA7A4] hover:text-rose-600 flex items-center justify-center shrink-0 transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
                             >
                               <X className="w-3.5 h-3.5" />
                             </button>
@@ -858,19 +832,19 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
             <section>
               <div className="flex items-center justify-between mb-2">
                 <div className="flex items-center gap-2">
-                  <span className="text-[12px] font-semibold uppercase tracking-wider text-[#71717A]">
+                  <span className="studio-section-title">
                     目标语言
                   </span>
                   {generatedLangCodes.length > 0 && (
-                    <span className="inline-flex items-center gap-1 text-[10.5px] text-[#71717A]">
-                      <span className="w-1.5 h-1.5 rounded-full bg-[#0F766E]" />
+                    <span className="inline-flex items-center gap-1 text-[10.5px] text-[#657E7C]">
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#078463]" />
                       已生成
                     </span>
                   )}
                 </div>
                 <div className="flex items-center gap-2 text-[11.5px]">
-                  <span className="font-mono text-[#71717A]">
-                    <span className="text-[#0F766E] font-semibold">
+                  <span className="font-mono text-[#657E7C]">
+                    <span className="text-[#078463] font-semibold">
                       {selectedLangCodes.length}
                     </span>
                     /{MAX_SELECTED_LANGUAGES}
@@ -879,7 +853,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                     <button
                       type="button"
                       onClick={onClearLanguages}
-                      className="text-[#71717A] hover:text-[#18181B] cursor-pointer"
+                      className="text-[#657E7C] hover:text-[#142B2B] cursor-pointer"
                     >
                       清空
                     </button>
@@ -888,9 +862,9 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
               </div>
 
               {/* Language Presets Strip */}
-              <div className="mb-2.5 rounded-xl border border-[#EAEAE5] bg-[#FAFAF8] p-2">
+              <div className="mb-3 rounded-2xl border border-[#D8EEE7] bg-gradient-to-br from-[#F4FCF9] to-white p-2.5 shadow-[0_8px_20px_-20px_rgba(8,132,99,0.3)]">
                 <div className="flex items-center justify-between gap-2 mb-1.5">
-                  <span className="text-[11px] font-medium text-[#71717A]">
+                  <span className="text-[11px] font-semibold text-[#4B6B65]">
                     快捷预设
                   </span>
                   <div className="flex items-center gap-2 text-[11px]">
@@ -898,7 +872,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                       <button
                         type="button"
                         onClick={() => onOpenCreateLanguagePreset(true)}
-                        className="text-[#0F766E] hover:underline font-medium inline-flex items-center gap-0.5 cursor-pointer"
+                        className="text-[#078463] hover:underline font-medium inline-flex items-center gap-0.5 cursor-pointer"
                       >
                         <Plus className="w-3 h-3" />
                         存为预设
@@ -907,7 +881,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                       <button
                         type="button"
                         onClick={() => onOpenCreateLanguagePreset(false)}
-                        className="text-[#52524E] hover:text-[#18181B] font-medium inline-flex items-center gap-0.5 cursor-pointer"
+                        className="text-[#3F605C] hover:text-[#142B2B] font-medium inline-flex items-center gap-0.5 cursor-pointer"
                       >
                         <Plus className="w-3 h-3" />
                         新建
@@ -917,7 +891,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                       <button
                         type="button"
                         onClick={onOpenManageLanguagePresets}
-                        className="text-[#71717A] hover:text-[#18181B] cursor-pointer"
+                        className="text-[#657E7C] hover:text-[#142B2B] cursor-pointer"
                       >
                         管理
                       </button>
@@ -926,7 +900,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                 </div>
 
                 {languagePresets.length === 0 ? (
-                  <div className="text-[11px] text-[#A1A1AA] leading-snug py-0.5">
+                  <div className="text-[11px] text-[#8DA7A4] leading-snug py-0.5">
                     暂无预设，勾选语种后可点「存为预设」或「新建」
                   </div>
                 ) : (
@@ -941,10 +915,10 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                       return (
                         <div
                           key={preset.id}
-                          className={`group inline-flex items-center rounded-lg border text-[12px] transition-all overflow-hidden ${
+                          className={`group inline-flex items-center rounded-[10px] border text-[12px] transition-all overflow-hidden ${
                             active
-                              ? 'border-[#0F766E] bg-teal-50/85 text-[#0F766E]'
-                              : 'border-[#E5E5E0] bg-white hover:border-[#A1A1AA] text-[#27272A]'
+                              ? 'border-[#078463] bg-emerald-50/85 text-[#078463]'
+                              : 'border-[#DFECEA] bg-white hover:border-[#8DA7A4] text-[#1E4340]'
                           }`}
                         >
                           <button
@@ -958,7 +932,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                             </span>
                             <span
                               className={`text-[10.5px] font-mono tabular-nums shrink-0 ${
-                                active ? 'text-[#0F766E]/80' : 'text-[#A1A1AA]'
+                                active ? 'text-[#078463]/80' : 'text-[#8DA7A4]'
                               }`}
                             >
                               {preset.langCodes.length}
@@ -970,8 +944,8 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                             title={`编辑或删除预设「${preset.name}」`}
                             className={`pr-1.5 pl-1 py-1.5 border-l transition-colors cursor-pointer ${
                               active
-                                ? 'border-[#0F766E]/20 text-[#0F766E]/75 hover:text-[#0F766E]'
-                                : 'border-[#EFEFEC] text-[#A1A1AA] hover:text-[#18181B]'
+                                ? 'border-[#078463]/20 text-[#078463]/75 hover:text-[#078463]'
+                                : 'border-[#E8F2F0] text-[#8DA7A4] hover:text-[#142B2B]'
                             }`}
                           >
                             <Pencil className="w-2.5 h-2.5" />
@@ -983,7 +957,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                 )}
               </div>
 
-              <div className="flex flex-wrap gap-1.5">
+              <div className="grid grid-cols-4 gap-1.5">
                 {PRIMARY_LANGUAGES.map((lang) => {
                   const selected = selectedLangCodes.includes(lang.code);
                   const generated = generatedLangCodes.includes(lang.code);
@@ -999,19 +973,19 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                           ? `${lang.name} (${lang.nativeName}) · 已生成，点击可再次选择`
                           : `${lang.name} (${lang.nativeName})`
                       }
-                      className={`px-2.5 py-1.5 rounded-lg text-[12.5px] border transition-all inline-flex items-center gap-1.5 cursor-pointer ${
+                      className={`w-full px-1.5 py-2 rounded-[10px] text-[12px] border transition-all inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap ${
                         selected
-                          ? 'border-[#0F766E] bg-teal-50/85 text-[#0F766E] font-semibold'
+                          ? 'border-[#29BE95] bg-[#E9FAF2] text-[#078463] font-semibold shadow-[0_4px_10px_-8px_rgba(8,132,99,0.38)]'
                           : disabled
-                          ? 'border-transparent bg-[#F4F4F2] text-[#A1A1AA] cursor-not-allowed'
+                          ? 'border-transparent bg-[#EDF4F2] text-[#9CB4AE] cursor-not-allowed'
                           : generated
-                          ? 'border-[#CBE3DF] bg-[#F5FAF9] hover:border-[#0F766E] text-[#27272A]'
-                          : 'border-[#E5E5E0] bg-white hover:border-[#A1A1AA] text-[#27272A]'
+                          ? 'border-[#A9E7D0] bg-[#F0FBF6] hover:border-[#39C59C] text-[#1E4340]'
+                          : 'border-[#DFECEA] bg-[#F8FBFA] hover:border-[#8CDDC1] hover:bg-white text-[#284C48]'
                       }`}
                     >
                       {generated && (
                         <span
-                          className="w-1.5 h-1.5 rounded-full bg-[#0F766E] shrink-0"
+                          className="w-1.5 h-1.5 rounded-full bg-[#078463] shrink-0"
                           aria-hidden="true"
                         />
                       )}
@@ -1029,15 +1003,15 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                       type="button"
                       onClick={() => onToggleLanguage(lang.code)}
                       title={generated ? `${lang.name} · 已生成` : lang.name}
-                      className={`px-2.5 py-1.5 rounded-lg text-[12.5px] border inline-flex items-center gap-1.5 transition-all cursor-pointer ${
+                      className={`w-full px-1.5 py-2 rounded-[10px] text-[12px] border inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
                         selected
-                          ? 'border-[#0F766E] bg-teal-50/85 text-[#0F766E] font-semibold'
-                          : 'border-[#CBE3DF] bg-[#F5FAF9] hover:border-[#0F766E] text-[#27272A]'
+                          ? 'border-[#29BE95] bg-[#E9FAF2] text-[#078463] font-semibold shadow-[0_4px_10px_-8px_rgba(8,132,99,0.38)]'
+                          : 'border-[#A9E7D0] bg-[#F0FBF6] hover:border-[#39C59C] text-[#1E4340]'
                       }`}
                     >
                       {generated && (
                         <span
-                          className="w-1.5 h-1.5 rounded-full bg-[#0F766E] shrink-0"
+                          className="w-1.5 h-1.5 rounded-full bg-[#078463] shrink-0"
                           aria-hidden="true"
                         />
                       )}
@@ -1050,7 +1024,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                 <button
                   type="button"
                   onClick={onOpenMoreLanguages}
-                  className="px-2.5 py-1.5 rounded-lg text-[12.5px] border border-dashed border-[#CFCFC8] hover:border-[#18181B] text-[#52524E] hover:text-[#18181B] bg-[#FAFAF8] transition-colors cursor-pointer"
+                  className="w-full px-1 py-2 rounded-[10px] text-[11.5px] font-medium border border-dashed border-[#A9E7D0] hover:border-[#14B88B] text-[#078463] hover:text-[#056F53] bg-[#F3FCF8] hover:bg-[#E9FAF2] transition-colors cursor-pointer whitespace-nowrap inline-flex items-center justify-center"
                 >
                   + 更多语言
                 </button>
@@ -1060,9 +1034,9 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
         )}
 
         {/* Unified Image Model Selector (Global in normal mode, per-card in single-card edit mode) */}
-        <section className="pt-1 border-t border-[#EFEFEC]">
+        <section className="pt-1 border-t border-[#E8F2F0]">
           <div className="flex items-center justify-between mb-2 pt-2">
-            <span className="text-[12px] font-semibold uppercase tracking-wider text-[#71717A]">
+            <span className="studio-section-title">
               图像模型
             </span>
             {isCardEditMode &&
@@ -1074,7 +1048,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                 onClick={() =>
                   onUpdateCardEditConfig?.({ imageModel: selectedCard.model || activeImageModel })
                 }
-                className="text-[11px] text-[#0F766E] hover:underline font-medium cursor-pointer"
+                className="text-[11px] text-[#078463] hover:underline font-medium cursor-pointer"
               >
                 还原原模型
               </button>
@@ -1082,7 +1056,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
               <button
                 type="button"
                 onClick={onOpenSettings}
-                className="text-[11px] text-[#0F766E] hover:underline font-medium cursor-pointer"
+                className="text-[11px] text-[#078463] hover:underline font-medium cursor-pointer"
               >
                 去配置 Key
               </button>
@@ -1109,10 +1083,10 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                     : '点击快速切换可用图像模型'
                   : '点击配置豆包 API Key 与模型'
               }
-              className={`w-full h-9 px-3 rounded-xl border text-[12px] font-medium text-[#18181B] flex items-center justify-between gap-2 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+              className={`w-full h-11 px-3.5 rounded-xl border text-[12px] font-medium text-[#142B2B] flex items-center justify-between gap-2 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed shadow-[0_5px_16px_-14px_rgba(8,132,99,0.36)] ${
                 modelDropdownOpen
-                  ? 'border-[#0F766E] bg-white ring-2 ring-[#0F766E]/15'
-                  : 'border-[#E5E5E0] bg-[#FAFAF8] hover:bg-white hover:border-[#CFCFC8]'
+                  ? 'border-[#29BE95] bg-white ring-2 ring-emerald-200/50'
+                  : 'border-[#D8E9E4] bg-[#F7FBFA] hover:bg-white hover:border-[#8CDDC1]'
               }`}
             >
               <div className="flex items-center gap-2 min-w-0 flex-1">
@@ -1122,7 +1096,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                       ? 'bg-amber-500'
                       : isActiveModelBlocked
                         ? 'bg-rose-500'
-                        : 'bg-[#0F766E]'
+                        : 'bg-emerald-500 shadow-[0_0_0_3px_rgba(52,211,153,0.15)]'
                   }`}
                 />
                 <span className="font-mono truncate text-left">
@@ -1143,7 +1117,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                 )}
                 {availableImageModels.length > 0 && (
                   <ChevronDown
-                    className={`w-3.5 h-3.5 text-[#71717A] transition-transform duration-150 ${
+                    className={`w-3.5 h-3.5 text-[#657E7C] transition-transform duration-150 ${
                       modelDropdownOpen ? 'rotate-180' : ''
                     }`}
                   />
@@ -1154,14 +1128,14 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
             {modelDropdownOpen && availableImageModels.length > 0 && (
               <div
                 role="listbox"
-                className="absolute left-0 right-0 mt-1.5 bg-white rounded-xl border border-[#E5E5E0] overflow-hidden z-40"
+                className="absolute left-0 right-0 mt-1.5 bg-white rounded-xl border border-[#DFECEA] overflow-hidden z-40"
                 style={{
                   boxShadow:
                     '0 10px 28px -8px rgba(24,24,27,0.14), 0 2px 6px -2px rgba(24,24,27,0.06)',
                 }}
               >
-                <div className="px-3 py-2 border-b border-[#EFEFEC] bg-[#FAFAF8] flex items-center justify-between">
-                  <span className="text-[11px] font-semibold text-[#52524E] tabular-nums">
+                <div className="px-3 py-2 border-b border-[#E8F2F0] bg-[#F8FBFA] flex items-center justify-between">
+                  <span className="text-[11px] font-semibold text-[#3F605C] tabular-nums">
                     {isCardEditMode ? '单卡重绘模型' : '图像模型'} ({availableImageModels.length})
                   </span>
                   <button
@@ -1170,7 +1144,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                       setModelDropdownOpen(false);
                       onOpenSettings();
                     }}
-                    className="text-[11px] text-[#0F766E] hover:underline font-medium cursor-pointer"
+                    className="text-[11px] text-[#078463] hover:underline font-medium cursor-pointer"
                   >
                     全部 / 配置
                   </button>
@@ -1191,10 +1165,10 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                           active
                             ? blocked
                               ? 'bg-rose-50/75 text-rose-700'
-                              : 'bg-teal-50/75 text-[#0F766E]'
+                              : 'bg-emerald-50/75 text-[#078463]'
                             : blocked
-                              ? 'text-[#71717A] hover:bg-[#F7F7F5]'
-                              : 'text-[#18181B] hover:bg-[#F7F7F5]'
+                              ? 'text-[#657E7C] hover:bg-[#F6FAF9]'
+                              : 'text-[#142B2B] hover:bg-[#F6FAF9]'
                         }`}
                       >
                         <div className="flex items-start gap-2 min-w-0 flex-1">
@@ -1202,7 +1176,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                             {active && (
                               <Check
                                 className={`w-3.5 h-3.5 stroke-[2.5] ${
-                                  blocked ? 'text-rose-600' : 'text-[#0F766E]'
+                                  blocked ? 'text-rose-600' : 'text-[#078463]'
                                 }`}
                               />
                             )}
@@ -1224,8 +1198,8 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                                       active
                                         ? blocked
                                           ? 'bg-rose-100/70 text-rose-700'
-                                          : 'bg-white/80 text-[#0F766E]'
-                                        : 'bg-[#F4F4F2] text-[#71717A]'
+                                          : 'bg-white/80 text-[#078463]'
+                                        : 'bg-[#F1F6F5] text-[#657E7C]'
                                     }`}
                                   >
                                     {tier}
@@ -1238,7 +1212,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
 
                         <div className="shrink-0">
                           {m.availability === 'available' && (
-                            <span className="inline-block text-[10px] px-1.5 py-0.5 rounded-md bg-teal-50 text-[#0F766E] font-medium">
+                            <span className="inline-block text-[10px] px-1.5 py-0.5 rounded-md bg-emerald-50 text-[#078463] font-medium">
                               已开通
                             </span>
                           )}
@@ -1263,16 +1237,16 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
         </section>
 
         {/* 3. Output Specs Grouped Cleanly */}
-        <section className="space-y-3 pt-1 border-t border-[#EFEFEC]">
-          <div className="text-[12px] font-semibold uppercase tracking-wider text-[#71717A] pt-2">
+        <section className="space-y-3 pt-1 border-t border-[#E8F2F0]">
+          <div className="studio-section-title pt-2">
             输出参数
           </div>
 
           {/* Resolution - dynamically rendered based on active model capabilities */}
           <div className="flex items-center justify-between gap-3">
-            <span className="text-[13px] text-[#3F3F46] font-medium shrink-0">分辨率</span>
+            <span className="text-[13px] text-[#355551] font-medium shrink-0">分辨率</span>
             <div
-              className="grid gap-1 p-1 rounded-lg bg-[#F4F4F2] flex-1 max-w-[192px]"
+              className="grid gap-1 p-1.5 rounded-xl bg-[#EEF5F3] flex-1 max-w-[192px]"
               style={{
                 gridTemplateColumns: `repeat(${Math.max(effectiveSupportedResolutions.length, 1)}, minmax(0, 1fr))`,
               }}
@@ -1284,10 +1258,10 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                     key={tier}
                     type="button"
                     onClick={() => handleEffectiveResolutionChange(tier)}
-                    className={`py-1 rounded-md text-[12.5px] font-semibold transition-all cursor-pointer ${
+                    className={`py-1 rounded-lg text-[12.5px] font-semibold transition-all cursor-pointer ${
                       active
-                        ? 'bg-white text-[#18181B] shadow-2xs'
-                        : 'text-[#71717A] hover:text-[#18181B]'
+                        ? 'bg-white text-[#078463] shadow-[0_3px_10px_-7px_rgba(8,132,99,0.4)] ring-1 ring-[#E1F1EB]'
+                        : 'text-[#657E7C] hover:text-[#1E4340]'
                     }`}
                   >
                     {tier}
@@ -1297,57 +1271,35 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
             </div>
           </div>
 
-          {/* Variants per pair (locked to 1 in single-card edit mode) */}
-          <div className="flex items-center justify-between gap-3">
-            <span className="text-[13px] text-[#3F3F46] font-medium shrink-0">
-              {isCardEditMode ? '生成张数' : '单语种张数'}
-            </span>
-            {isCardEditMode ? (
+          {/* Single-card edits always regenerate one image in place */}
+          {isCardEditMode && (
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-[13px] text-[#355551] font-medium shrink-0">生成张数</span>
               <div
                 title="单卡重绘固定生成 1 张覆盖原图，不可修改张数"
-                className="flex-1 max-w-[192px] h-8 px-2.5 rounded-lg bg-[#F4F4F2] border border-[#E5E5E0] text-[12px] text-[#71717A] flex items-center justify-between gap-1.5 select-none"
+                className="flex-1 max-w-[192px] h-8 px-2.5 rounded-lg bg-[#F1F6F5] border border-[#DFECEA] text-[12px] text-[#657E7C] flex items-center justify-between gap-1.5 select-none"
               >
-                <span className="font-mono font-semibold text-[#52524E]">1 张</span>
+                <span className="font-mono font-semibold text-[#3F605C]">1 张</span>
                 <span className="inline-flex items-center gap-1 text-[10.5px]">
                   <Lock className="w-3 h-3" />
                   覆盖原图
                 </span>
               </div>
-            ) : (
-              <div className="grid grid-cols-4 gap-1 p-1 rounded-lg bg-[#F4F4F2] flex-1 max-w-[192px]">
-                {[1, 2, 3, 4].map((n) => {
-                  const active = countPerPair === n;
-                  return (
-                    <button
-                      key={n}
-                      type="button"
-                      onClick={() => onCountPerPairChange(n)}
-                      className={`py-1 rounded-md text-[12.5px] font-semibold font-mono transition-all cursor-pointer ${
-                        active
-                          ? 'bg-white text-[#18181B] shadow-2xs'
-                          : 'text-[#71717A] hover:text-[#18181B]'
-                      }`}
-                    >
-                      {n}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
+            </div>
+          )}
 
           {/* Exact Source Dimension Lock (ideal for App Store screenshots) */}
-          <div className="rounded-xl border border-[#EAEAE5] bg-[#FAFAF8] p-2.5 space-y-2">
+          <div className="rounded-2xl border border-[#D8EEE7] bg-gradient-to-br from-[#F7FCFA] to-white p-3 space-y-2.5 shadow-[0_10px_24px_-24px_rgba(8,132,99,0.3)]">
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0">
-                <div className="text-[12.5px] font-medium text-[#18181B]">
+                <div className="text-[12.5px] font-medium text-[#142B2B]">
                   与原图同尺寸输出
                 </div>
                 <div
                   className={`text-[11px] mt-0.5 ${
                     effectiveMatchSourceSize
-                      ? 'font-mono tabular-nums text-[#71717A] truncate'
-                      : 'text-[#71717A] leading-snug'
+                      ? 'font-mono tabular-nums text-[#657E7C] truncate'
+                      : 'text-[#657E7C] leading-snug'
                   }`}
                 >
                   {!effectiveMatchSourceSize
@@ -1365,7 +1317,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                 aria-checked={effectiveMatchSourceSize}
                 onClick={() => handleEffectiveMatchSourceSizeChange(!effectiveMatchSourceSize)}
                 className={`relative inline-flex h-5 w-9 shrink-0 rounded-full border-2 border-transparent transition-colors cursor-pointer ${
-                  effectiveMatchSourceSize ? 'bg-[#0F766E]' : 'bg-[#D4D4CE]'
+                  effectiveMatchSourceSize ? 'bg-gradient-to-r from-emerald-400 to-emerald-500 shadow-[0_3px_8px_-4px_rgba(16,185,129,0.55)]' : 'bg-[#C4DBD5]'
                 }`}
               >
                 <span
@@ -1377,22 +1329,22 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
             </div>
 
             {effectiveMatchSourceSize && (
-              <div className="pt-2 border-t border-[#EAEAE5] flex items-center justify-between gap-2">
+              <div className="pt-2 border-t border-[#E2EFEC] flex items-center justify-between gap-2">
                 <span
-                  className="text-[11.5px] text-[#52524E] shrink-0"
+                  className="text-[11.5px] text-[#3F605C] shrink-0"
                   title="当模型原始输出比例与原图有差异时的对齐方式"
                 >
                   对齐方式
                 </span>
-                <div className="grid grid-cols-2 gap-1 p-0.5 rounded-lg bg-[#EFEFEC] w-[156px]">
+                <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#EAF3F0] w-[156px]">
                   <button
                     type="button"
                     onClick={() => handleEffectiveSizeFitModeChange('contain-stretch')}
                     title="保留画面全部内容不裁切边缘，适合文字贴边的应用截图"
-                    className={`py-1 rounded-md text-[11px] font-medium transition-all cursor-pointer ${
+                    className={`py-1 rounded-lg text-[11px] font-medium transition-all cursor-pointer ${
                       effectiveSizeFitMode === 'contain-stretch'
-                        ? 'bg-white text-[#18181B] shadow-2xs'
-                        : 'text-[#71717A] hover:text-[#18181B]'
+                        ? 'bg-white text-[#078463] shadow-[0_3px_8px_-6px_rgba(8,132,99,0.35)]'
+                        : 'text-[#657E7C] hover:text-[#1E4340]'
                     }`}
                   >
                     完整保留
@@ -1401,10 +1353,10 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                     type="button"
                     onClick={() => handleEffectiveSizeFitModeChange('cover')}
                     title="等比缩放后居中裁切，保证画面绝对不变形"
-                    className={`py-1 rounded-md text-[11px] font-medium transition-all cursor-pointer ${
+                    className={`py-1 rounded-lg text-[11px] font-medium transition-all cursor-pointer ${
                       effectiveSizeFitMode === 'cover'
-                        ? 'bg-white text-[#18181B] shadow-2xs'
-                        : 'text-[#71717A] hover:text-[#18181B]'
+                        ? 'bg-white text-[#078463] shadow-[0_3px_8px_-6px_rgba(8,132,99,0.35)]'
+                        : 'text-[#657E7C] hover:text-[#1E4340]'
                     }`}
                   >
                     居中裁切
@@ -1414,7 +1366,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
             )}
 
             {recommendedResolutionHint && (
-              <div className="pt-1.5 border-t border-[#EAEAE5] flex items-center justify-between gap-2 text-[11px] text-amber-800">
+              <div className="pt-1.5 border-t border-[#E2EFEC] flex items-center justify-between gap-2 text-[11px] text-amber-800">
                 <span>
                   原图约 {recommendedResolutionHint.pixelsWan} 万像素，选{' '}
                   {recommendedResolutionHint.tier} 可原像素直出
@@ -1432,17 +1384,17 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
         </section>
 
         {/* 4. Generation Workflow Options (separate from Output Specs) */}
-        <section className="space-y-2.5 pt-1 border-t border-[#EFEFEC]">
-          <div className="text-[12px] font-semibold uppercase tracking-wider text-[#71717A] pt-2">
+        <section className="space-y-2.5 pt-1 border-t border-[#E8F2F0]">
+          <div className="studio-section-title pt-2">
             生成流程
           </div>
-          <div className="rounded-xl border border-[#CBE3DF]/80 bg-[#F5FAF9]/75 p-2.5 space-y-2">
+          <div className="rounded-2xl border border-[#C5ECDE] bg-gradient-to-br from-[#F1FCF7] via-[#F7FCFA] to-white p-3 space-y-2.5 shadow-[0_10px_24px_-24px_rgba(8,132,99,0.3)]">
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0">
-                <div className="text-[12.5px] font-medium text-[#18181B]">
+                <div className="text-[12.5px] font-medium text-[#142B2B]">
                   生成前 VLM 锁词与核对
                 </div>
-                <div className="text-[11px] text-[#52524E] mt-0.5 leading-snug">
+                <div className="text-[11px] text-[#3F605C] mt-0.5 leading-snug">
                   {effectiveReviewCopy
                     ? '开启时，先识图意译并弹窗核对'
                     : '关闭时，跳过识图直出重绘'}
@@ -1454,7 +1406,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                 aria-checked={effectiveReviewCopy}
                 onClick={() => handleEffectiveReviewCopyChange(!effectiveReviewCopy)}
                 className={`relative inline-flex h-5 w-9 shrink-0 rounded-full border-2 border-transparent transition-colors cursor-pointer ${
-                  effectiveReviewCopy ? 'bg-[#0F766E]' : 'bg-[#D4D4CE]'
+                  effectiveReviewCopy ? 'bg-gradient-to-r from-emerald-400 to-emerald-500 shadow-[0_3px_8px_-4px_rgba(16,185,129,0.55)]' : 'bg-[#C4DBD5]'
                 }`}
               >
                 <span
@@ -1465,12 +1417,12 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
               </button>
             </div>
 
-            <div className="pt-2 border-t border-[#CBE3DF]/60 flex items-center justify-between gap-2">
+            <div className="pt-2 border-t border-[#A9E7D0]/60 flex items-center justify-between gap-2">
               <div className="min-w-0">
-                <div className="text-[12.5px] font-medium text-[#18181B]">
+                <div className="text-[12.5px] font-medium text-[#142B2B]">
                   生成后 AI 轻量质检
                 </div>
-                <div className="text-[11px] text-[#52524E] mt-0.5 leading-snug">
+                <div className="text-[11px] text-[#3F605C] mt-0.5 leading-snug">
                   {effectiveAutoQc
                     ? '开启时，出图后自动轻检硬伤'
                     : '关闭时，出图后不进行质检'}
@@ -1482,7 +1434,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                 aria-checked={effectiveAutoQc}
                 onClick={() => handleEffectiveAutoQcChange(!effectiveAutoQc)}
                 className={`relative inline-flex h-5 w-9 shrink-0 rounded-full border-2 border-transparent transition-colors cursor-pointer ${
-                  effectiveAutoQc ? 'bg-[#0F766E]' : 'bg-[#D4D4CE]'
+                  effectiveAutoQc ? 'bg-gradient-to-r from-emerald-400 to-emerald-500 shadow-[0_3px_8px_-4px_rgba(16,185,129,0.55)]' : 'bg-[#C4DBD5]'
                 }`}
               >
                 <span
@@ -1496,22 +1448,22 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
         </section>
 
         {/* 5. Custom Prompt / Supplementary Instructions (Direct, Uncollapsed) */}
-        <section className="pt-2 border-t border-[#EFEFEC]">
+        <section className="pt-2 border-t border-[#E8F2F0]">
           <div className="flex items-center justify-between mb-2">
             <label
               htmlFor="custom-prompt-textarea"
-              className="text-[12px] font-semibold text-[#52524E]"
+              className="studio-section-title"
             >
               补充要求
             </label>
             <div className="flex items-center gap-2 text-[11.5px]">
-              <span className="font-mono tabular-nums text-[#71717A]">
+              <span className="font-mono tabular-nums text-[#657E7C]">
                 <span
                   className={
                     effectiveCustomPrompt.length >= MAX_CUSTOM_PROMPT_LENGTH
                       ? 'text-amber-700 font-semibold'
                       : effectiveCustomPrompt.length > 0
-                        ? 'text-[#0F766E] font-semibold'
+                        ? 'text-[#078463] font-semibold'
                         : ''
                   }
                 >
@@ -1524,7 +1476,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                   type="button"
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={handleClearCustomPrompt}
-                  className="text-[#71717A] hover:text-[#18181B] cursor-pointer"
+                  className="text-[#657E7C] hover:text-[#142B2B] cursor-pointer"
                 >
                   清空
                 </button>
@@ -1532,91 +1484,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
             </div>
           </div>
 
-          {/* Custom Prompt Presets Strip (matches Language Presets Strip) */}
-          <div className="mb-2.5 rounded-xl border border-[#EAEAE5] bg-[#FAFAF8] p-2">
-            <div className="flex items-center justify-between gap-2 mb-1.5">
-              <span className="text-[11px] font-medium text-[#71717A]">
-                快捷预设
-              </span>
-              <div className="flex items-center gap-2 text-[11px]">
-                {hasCustomPrompt && !hasMatchingFineTuningPreset ? (
-                  <button
-                    type="button"
-                    onClick={() => onOpenCreateFineTuningPreset(true)}
-                    className="text-[#0F766E] hover:underline font-medium inline-flex items-center gap-0.5 cursor-pointer"
-                  >
-                    <Plus className="w-3 h-3" />
-                    存为预设
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => onOpenCreateFineTuningPreset(false)}
-                    className="text-[#52524E] hover:text-[#18181B] font-medium inline-flex items-center gap-0.5 cursor-pointer"
-                  >
-                    <Plus className="w-3 h-3" />
-                    新建
-                  </button>
-                )}
-                {fineTuningPresets.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={onOpenManageFineTuningPresets}
-                    className="text-[#71717A] hover:text-[#18181B] cursor-pointer"
-                  >
-                    管理
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {fineTuningPresets.length === 0 ? (
-              <div className="text-[11px] text-[#A1A1AA] leading-snug py-0.5">
-                暂无预设，填写补充要求后可点「存为预设」或「新建」
-              </div>
-            ) : (
-              <div className="flex flex-wrap gap-1.5">
-                {fineTuningPresets.map((preset) => {
-                  const active = areCustomPromptsEqual(preset.customPrompt, effectiveCustomPrompt);
-                  return (
-                    <div
-                      key={preset.id}
-                      className={`group inline-flex items-center rounded-lg border text-[12px] transition-all overflow-hidden ${
-                        active
-                          ? 'border-[#0F766E] bg-teal-50/85 text-[#0F766E]'
-                          : 'border-[#E5E5E0] bg-white hover:border-[#A1A1AA] text-[#27272A]'
-                      }`}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => onApplyFineTuningPreset(preset)}
-                        title={`点击应用：${preset.customPrompt}`}
-                        className="pl-2 pr-1.5 py-1 inline-flex items-center gap-1 cursor-pointer max-w-[190px]"
-                      >
-                        <span className={`truncate ${active ? 'font-semibold' : 'font-medium'}`}>
-                          {preset.name}
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onOpenEditFineTuningPreset(preset)}
-                        title={`编辑或删除预设「${preset.name}」`}
-                        className={`pr-1.5 pl-1 py-1.5 border-l transition-colors cursor-pointer ${
-                          active
-                            ? 'border-[#0F766E]/20 text-[#0F766E]/75 hover:text-[#0F766E]'
-                            : 'border-[#EFEFEC] text-[#A1A1AA] hover:text-[#18181B]'
-                        }`}
-                      >
-                        <Pencil className="w-2.5 h-2.5" />
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-          <div className="w-full rounded-xl bg-white border border-[#E5E5E0] pl-3 pr-2 py-2.5 transition-colors focus-within:border-[#0F766E] focus-within:ring-2 focus-within:ring-[#0F766E]/10">
+          <div className="w-full rounded-2xl bg-[#F8FBFA] border border-[#D8E9E4] pl-3.5 pr-2.5 py-3 transition-all focus-within:bg-white focus-within:border-[#4ACBA4] focus-within:ring-4 focus-within:ring-emerald-100/60 focus-within:shadow-[0_10px_24px_-22px_rgba(8,132,99,0.4)]">
             <textarea
               id="custom-prompt-textarea"
               ref={customPromptRef}
@@ -1629,23 +1497,23 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                 minHeight: `${CUSTOM_PROMPT_MIN_HEIGHT}px`,
                 maxHeight: `${CUSTOM_PROMPT_MAX_HEIGHT}px`,
               }}
-              className="block w-full bg-transparent border-0 p-0 pr-1 text-[12.5px] leading-[20px] text-[#18181B] placeholder:text-[#A1A1AA] focus:outline-none resize-none"
+              className="block w-full bg-transparent border-0 p-0 pr-1 text-[12.5px] leading-[20px] text-[#142B2B] placeholder:text-[#8DA7A4] focus:outline-none resize-none"
             />
           </div>
         </section>
       </div>
 
       {/* Sticky Bottom Action Bar */}
-      <div className="p-3.5 border-t border-[#E5E5E0] bg-white shrink-0 space-y-2">
+      <div className="p-4 border-t border-[#E2EFEC] bg-gradient-to-t from-white via-white to-[#FAFDFC] shrink-0 space-y-2.5">
         {batchCostEstimate && (
-          <div className="px-2.5 py-1.5 rounded-lg bg-[#FAFAF8] border border-[#E5E5E0] text-[11px] text-[#52524E] flex items-center justify-between gap-2 tabular-nums">
+          <div className="px-3 py-2 rounded-xl bg-gradient-to-r from-emerald-50/80 to-[#F7FCFA] border border-[#D4EFE5] text-[11px] text-[#3F605C] flex items-center justify-between gap-2 tabular-nums">
             <span>
               参考费用：约{' '}
-              <strong className="font-mono text-[#18181B]">
+              <strong className="font-mono text-[#142B2B]">
                 ¥{batchCostEstimate.totalPrice.toFixed(2)}
               </strong>
             </span>
-            <span className="font-mono text-[#71717A]">
+            <span className="font-mono text-[#657E7C]">
               ¥{batchCostEstimate.unitPrice.toFixed(2)}/张 × {totalGenerateCount}
             </span>
           </div>
@@ -1667,7 +1535,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
               disabled={isGenerating}
               onClick={() => onClearSelectedCard?.()}
               title="取消选中，返回项目配置"
-              className="h-10 px-3 rounded-xl border border-[#E5E5E0] hover:bg-[#F4F4F2] text-[#52524E] text-[12.5px] font-medium flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-40"
+              className="h-11 px-3.5 rounded-[14px] border border-[#D8E9E4] bg-[#F8FBFA] hover:bg-emerald-50 hover:border-emerald-200 text-[#3F605C] text-[12.5px] font-medium flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-40"
             >
               取消
             </button>
@@ -1678,7 +1546,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                 disabled={isGenerating}
                 onClick={onNewTask}
                 title="清空当前任务"
-                className="h-10 w-10 rounded-xl border border-[#E5E5E0] hover:bg-[#F4F4F2] text-[#52524E] flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-40"
+                className="h-11 w-11 rounded-[14px] border border-[#D8E9E4] bg-[#F8FBFA] hover:bg-emerald-50 hover:border-emerald-200 hover:text-[#078463] text-[#3F605C] flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-40"
               >
                 <RotateCcw className="w-4 h-4" />
               </button>
@@ -1688,11 +1556,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
             type="button"
             disabled={isGenerating}
             onClick={isCardEditMode ? () => onRegenerateSelectedCard?.() : onGenerate}
-            className={`flex-1 h-10 rounded-xl font-semibold text-[13.5px] flex items-center justify-center gap-2 cursor-pointer transition-colors disabled:opacity-50 ${
-              isCardEditMode
-                ? 'bg-[#0F766E] hover:bg-[#0D655E] text-white'
-                : 'btn-studio-primary'
-            }`}
+            className="btn-studio-primary flex-1 h-11 rounded-[14px] font-semibold text-[14px] flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
           >
             {isGenerating ? (
               <>

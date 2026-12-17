@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import { X } from 'lucide-react';
 import type {
   CardEditConfig,
-  FineTuningPreset,
   HistoryTask,
   ImageTextExtraction,
   LanguageItem,
@@ -28,7 +27,6 @@ import {
   pickPreferredVisionModel,
 } from './utils/providers';
 import { MAX_SELECTED_LANGUAGES, findLanguageByCode } from './data/languages';
-import type { SampleImageItem } from './data/sampleImages';
 import {
   getAllHistoryTasks,
   getHistoryTaskById,
@@ -53,11 +51,6 @@ import {
   saveLanguagePresets,
   sanitizeLangCodes,
 } from './utils/languagePresets';
-import {
-  loadFineTuningPresets,
-  saveFineTuningPresets,
-  sanitizeCustomPrompt,
-} from './utils/fineTuningPresets';
 import { TopNav } from './components/TopNav';
 import { HistorySidebar } from './components/HistorySidebar';
 import { ControlPanel } from './components/ControlPanel';
@@ -67,7 +60,6 @@ import {
   LanguagePresetModal,
   type PresetModalMode,
 } from './components/LanguagePresetModal';
-import { FineTuningPresetModal } from './components/FineTuningPresetModal';
 import { ModelSettingsModal } from './components/ModelSettingsModal';
 import { HistoryDrawer } from './components/HistoryDrawer';
 import { SourceImageLightbox } from './components/SourceImageLightbox';
@@ -255,7 +247,6 @@ export function App() {
   const [resolution, setResolution] = useState<ResolutionTier>('1K');
   const [matchSourceSize, setMatchSourceSize] = useState<boolean>(true);
   const [sizeFitMode, setSizeFitMode] = useState<SizeFitMode>('contain-stretch');
-  const [countPerPair, setCountPerPair] = useState<number>(1);
   const [customPrompt, setCustomPrompt] = useState<string>('');
   const [reviewCopyBeforeRender, setReviewCopyBeforeRender] = useState<boolean>(false);
   const [autoQcAfterRender, setAutoQcAfterRender] = useState<boolean>(true);
@@ -340,7 +331,6 @@ export function App() {
   );
   const [isGenerating, setIsGenerating] = useState(false);
   const [progressText, setProgressText] = useState('');
-  const [loadingSampleId, setLoadingSampleId] = useState<string | null>(null);
 
   const [showMoreLangs, setShowMoreLangs] = useState(false);
   const [inspectedSourceImage, setInspectedSourceImage] = useState<UploadedImage | null>(null);
@@ -350,19 +340,6 @@ export function App() {
     mode: PresetModalMode;
     editingPreset: LanguagePreset | null;
     prefillCodes?: string[];
-  }>({
-    open: false,
-    mode: 'manage',
-    editingPreset: null,
-  });
-  const [fineTuningPresets, setFineTuningPresets] = useState<FineTuningPreset[]>(
-    loadFineTuningPresets
-  );
-  const [fineTuningPresetModal, setFineTuningPresetModal] = useState<{
-    open: boolean;
-    mode: PresetModalMode;
-    editingPreset: FineTuningPreset | null;
-    prefill?: { customPrompt: string };
   }>({
     open: false,
     mode: 'manage',
@@ -685,27 +662,6 @@ export function App() {
     [isGenerating, showToast, commitResults]
   );
 
-  const handleLoadSampleImage = useCallback(
-    async (sample: SampleImageItem) => {
-      if (isGenerating || loadingSampleId) return;
-      setLoadingSampleId(sample.id);
-      try {
-        const res = await fetch(sample.url);
-        if (!res.ok) throw new Error('示例图片加载失败');
-        const blob = await res.blob();
-        const file = new File([blob], sample.fileName, {
-          type: blob.type || 'image/jpeg',
-        });
-        await handleSelectFiles([file], 'auto');
-      } catch {
-        showToast('示例图片加载失败，请稍后重试', 'error');
-      } finally {
-        setLoadingSampleId(null);
-      }
-    },
-    [isGenerating, loadingSampleId, handleSelectFiles, showToast]
-  );
-
   const handleRemoveSourceImage = useCallback(
     (id?: string) => {
       if (isGenerating) return;
@@ -822,72 +778,6 @@ export function App() {
         return next;
       });
       showToast('已删除语言预设', 'info');
-    },
-    [showToast]
-  );
-
-  const handleApplyFineTuningPreset = useCallback(
-    (preset: FineTuningPreset) => {
-      const cleaned = sanitizeCustomPrompt(preset.customPrompt);
-      if (selectedCardId) {
-        setCardEditConfig((prev) => (prev ? { ...prev, customPrompt: cleaned } : prev));
-      } else {
-        setCustomPrompt(cleaned);
-      }
-      showToast(`已应用补充要求预设「${preset.name}」`, 'success');
-    },
-    [selectedCardId, showToast]
-  );
-
-  const handleSaveFineTuningPreset = useCallback(
-    (input: { id?: string; name: string; customPrompt: string }) => {
-      const now = Date.now();
-      const cleanName = input.name.trim();
-      const cleanPrompt = sanitizeCustomPrompt(input.customPrompt);
-      if (!cleanName || !cleanPrompt) return;
-
-      setFineTuningPresets((prev) => {
-        let next: FineTuningPreset[];
-        if (input.id) {
-          next = prev.map((p) =>
-            p.id === input.id
-              ? {
-                  ...p,
-                  name: cleanName,
-                  customPrompt: cleanPrompt,
-                  updatedAt: now,
-                }
-              : p
-          );
-        } else {
-          const created: FineTuningPreset = {
-            id: `ft_preset_${now}_${Math.random().toString(36).slice(2, 7)}`,
-            name: cleanName,
-            customPrompt: cleanPrompt,
-            createdAt: now,
-            updatedAt: now,
-          };
-          next = [...prev, created];
-        }
-        saveFineTuningPresets(next);
-        return next;
-      });
-      showToast(
-        input.id ? `已更新补充要求预设「${cleanName}」` : `已保存补充要求预设「${cleanName}」`,
-        'success'
-      );
-    },
-    [showToast]
-  );
-
-  const handleDeleteFineTuningPreset = useCallback(
-    (id: string) => {
-      setFineTuningPresets((prev) => {
-        const next = prev.filter((p) => p.id !== id);
-        saveFineTuningPresets(next);
-        return next;
-      });
-      showToast('已删除补充要求预设', 'info');
     },
     [showToast]
   );
@@ -2117,24 +2007,22 @@ export function App() {
           .filter((r) => r.sourceImageId === srcImg.id && r.language.code === lang.code)
           .reduce((max, r) => Math.max(max, r.variantIndex || 1), 0);
 
-        for (let v = 1; v <= countPerPair; v++) {
-          queue.push({
-            id: `res_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-            sourceImageId: srcImg.id,
-            sourceImageName: srcImg.name,
-            sourceDataUri: srcImg.dataUri,
-            sourceWidth: srcImg.width,
-            sourceHeight: srcImg.height,
-            language: lang,
-            variantIndex: existingMaxVariant + v,
-            resolution,
-            status: 'queued',
-            customPrompt,
-            matchSourceSize,
-            sizeFitMode,
-            createdAt: Date.now(),
-          });
-        }
+        queue.push({
+          id: `res_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          sourceImageId: srcImg.id,
+          sourceImageName: srcImg.name,
+          sourceDataUri: srcImg.dataUri,
+          sourceWidth: srcImg.width,
+          sourceHeight: srcImg.height,
+          language: lang,
+          variantIndex: existingMaxVariant + 1,
+          resolution,
+          status: 'queued',
+          customPrompt,
+          matchSourceSize,
+          sizeFitMode,
+          createdAt: Date.now(),
+        });
       }
     }
 
@@ -2648,7 +2536,7 @@ export function App() {
   };
 
   return (
-    <div className="min-h-screen lg:h-screen w-full lg:w-screen overflow-x-hidden lg:overflow-hidden flex flex-col bg-[#F4F4F2]">
+    <div className="app-backdrop min-h-screen lg:h-screen w-full lg:w-screen overflow-x-hidden lg:overflow-hidden flex flex-col text-[#142B2B]">
       <TopNav
         settings={settings}
         serverConfig={serverConfig}
@@ -2661,8 +2549,8 @@ export function App() {
         historyCount={historyItems.length}
       />
 
-      {/* 3-Column Workbench: Left Project History | Center Workspace | Right Config Panel */}
-      <div className="flex-1 flex flex-col lg:flex-row lg:min-h-0 lg:overflow-hidden">
+      {/* Floating workbench: project history | airy workspace | translation settings */}
+      <div className="flex-1 flex flex-col lg:flex-row lg:min-h-0 lg:overflow-hidden lg:gap-3 lg:p-3">
         {historySidebarOpen && (
           <HistorySidebar
             items={historyItems}
@@ -2686,8 +2574,6 @@ export function App() {
           isGenerating={isGenerating}
           onSelectPreviewImage={setActivePreviewId}
           onSelectFiles={handleSelectFiles}
-          onLoadSampleImage={handleLoadSampleImage}
-          loadingSampleId={loadingSampleId}
           selectedCardId={selectedCardId}
           onSelectCard={handleSelectCard}
           onRetryItem={handleRetryItem}
@@ -2767,36 +2653,8 @@ export function App() {
           onMatchSourceSizeChange={setMatchSourceSize}
           sizeFitMode={sizeFitMode}
           onSizeFitModeChange={setSizeFitMode}
-          countPerPair={countPerPair}
-          onCountPerPairChange={setCountPerPair}
           customPrompt={customPrompt}
           onCustomPromptChange={setCustomPrompt}
-          fineTuningPresets={fineTuningPresets}
-          onApplyFineTuningPreset={handleApplyFineTuningPreset}
-          onOpenCreateFineTuningPreset={(prefillCurrent) =>
-            setFineTuningPresetModal({
-              open: true,
-              mode: 'create',
-              editingPreset: null,
-              prefill: prefillCurrent
-                ? { customPrompt: cardEditConfig ? cardEditConfig.customPrompt : customPrompt }
-                : undefined,
-            })
-          }
-          onOpenEditFineTuningPreset={(preset) =>
-            setFineTuningPresetModal({
-              open: true,
-              mode: 'edit',
-              editingPreset: preset,
-            })
-          }
-          onOpenManageFineTuningPresets={() =>
-            setFineTuningPresetModal({
-              open: true,
-              mode: 'manage',
-              editingPreset: null,
-            })
-          }
           isGenerating={isGenerating}
           progressText={progressText}
           onGenerate={handleGenerate}
@@ -2824,19 +2682,6 @@ export function App() {
         onDeletePreset={handleDeleteLanguagePreset}
         onApplyPreset={handleApplyLanguagePreset}
         onClose={() => setPresetModal((prev) => ({ ...prev, open: false }))}
-      />
-
-      <FineTuningPresetModal
-        open={fineTuningPresetModal.open}
-        initialMode={fineTuningPresetModal.mode}
-        editingPreset={fineTuningPresetModal.editingPreset}
-        prefill={fineTuningPresetModal.prefill}
-        currentCustomPrompt={customPrompt}
-        presets={fineTuningPresets}
-        onSavePreset={handleSaveFineTuningPreset}
-        onDeletePreset={handleDeleteFineTuningPreset}
-        onApplyPreset={handleApplyFineTuningPreset}
-        onClose={() => setFineTuningPresetModal((prev) => ({ ...prev, open: false }))}
       />
 
       <ModelSettingsModal
@@ -2879,7 +2724,7 @@ export function App() {
             className={`px-4 py-2 rounded-lg shadow-lg text-[12.5px] font-medium flex items-start gap-2.5 ${
               toast.type === 'error'
                 ? 'bg-rose-600 text-white'
-                : 'bg-[#18181B] text-white'
+                : 'bg-[#142B2B] text-white'
             }`}
           >
             <span title={toast.text} className="min-w-0 break-words line-clamp-3 leading-snug">

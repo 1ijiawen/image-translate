@@ -172,15 +172,15 @@ export const LanguagePresetModal: React.FC<LanguagePresetModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-[#18181B]/40 backdrop-blur-[2px] flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-[#142B2B]/40 backdrop-blur-[2px] flex items-center justify-center p-4"
       onClick={onClose}
     >
       <div
-        className="studio-modal-enter bg-white rounded-2xl shadow-xl w-full max-w-xl max-h-[84vh] flex flex-col overflow-hidden border border-[#E2E2DC]"
+        className="studio-modal-enter bg-white rounded-2xl shadow-xl w-full max-w-xl max-h-[84vh] flex flex-col overflow-hidden border border-[#DCEBE7]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="px-5 py-3.5 border-b border-[#EFEFEC] flex items-center justify-between gap-3">
+        <div className="px-5 py-3.5 border-b border-[#E8F2F0] flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             {view !== 'manage' && cameFromManage && (
               <button
@@ -190,21 +190,21 @@ export const LanguagePresetModal: React.FC<LanguagePresetModalProps> = ({
                   setConfirmDeleteId(null);
                   setErrorText('');
                 }}
-                className="w-7 h-7 rounded-lg hover:bg-[#F4F4F2] flex items-center justify-center text-[#52524E] cursor-pointer shrink-0"
+                className="w-7 h-7 rounded-lg hover:bg-[#F1F6F5] flex items-center justify-center text-[#3F605C] cursor-pointer shrink-0"
                 title="返回预设列表"
               >
                 <ArrowLeft className="w-4 h-4" />
               </button>
             )}
             <div className="min-w-0">
-              <h3 className="text-[15px] font-semibold text-[#18181B] truncate">
+              <h3 className="text-[15px] font-semibold text-[#142B2B] truncate">
                 {view === 'manage'
                   ? '语言预设管理'
                   : view === 'edit'
                   ? '编辑语言预设'
                   : '新建语言预设'}
               </h3>
-              <p className="text-[12px] text-[#71717A] mt-0.5 truncate">
+              <p className="text-[12px] text-[#657E7C] mt-0.5 truncate">
                 {view === 'manage'
                   ? `已保存 ${presets.length} 个预设，点击即可一键选中对应语言`
                   : '勾选常用语种并命名，保存后可在右侧栏一键选中'}
@@ -215,7 +215,7 @@ export const LanguagePresetModal: React.FC<LanguagePresetModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="w-8 h-8 rounded-lg hover:bg-[#F4F4F2] flex items-center justify-center text-[#71717A] cursor-pointer shrink-0"
+            className="w-8 h-8 rounded-lg hover:bg-[#F1F6F5] flex items-center justify-center text-[#657E7C] cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
@@ -226,18 +226,18 @@ export const LanguagePresetModal: React.FC<LanguagePresetModalProps> = ({
           <>
             <div className="flex-1 overflow-y-auto px-5 py-4 space-y-2.5">
               {presets.length === 0 ? (
-                <div className="py-12 text-center border border-dashed border-[#E5E5E0] rounded-xl bg-[#FAFAF8]">
-                  <BookmarkCheck className="w-7 h-7 text-[#A1A1AA] mx-auto mb-2" />
-                  <p className="text-[13px] font-medium text-[#3F3F46]">
+                <div className="py-12 text-center border border-dashed border-[#DFECEA] rounded-xl bg-[#F8FBFA]">
+                  <BookmarkCheck className="w-7 h-7 text-[#8DA7A4] mx-auto mb-2" />
+                  <p className="text-[13px] font-medium text-[#355551]">
                     还没有保存的语言预设
                   </p>
-                  <p className="text-[12px] text-[#71717A] mt-1">
+                  <p className="text-[12px] text-[#657E7C] mt-1">
                     把高频出海语种组合成预设，之后点一次就能全部选中
                   </p>
                   <button
                     type="button"
                     onClick={enterCreateFromManage}
-                    className="mt-4 px-3.5 py-1.5 rounded-lg bg-[#18181B] hover:bg-[#27272A] text-white text-[12.5px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                    className="btn-studio-primary mt-4 px-4 py-2 rounded-xl text-white text-[12.5px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     新建预设
@@ -249,18 +249,18 @@ export const LanguagePresetModal: React.FC<LanguagePresetModalProps> = ({
                   return (
                     <div
                       key={preset.id}
-                      className="rounded-xl border border-[#E5E5E0] bg-[#FAFAF8] hover:border-[#CFCFC8] p-3 flex items-start justify-between gap-3 transition-colors"
+                      className="rounded-xl border border-[#DFECEA] bg-[#F8FBFA] hover:border-[#B7D2CC] p-3 flex items-start justify-between gap-3 transition-colors"
                     >
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
-                          <span className="text-[13.5px] font-semibold text-[#18181B] truncate">
+                          <span className="text-[13.5px] font-semibold text-[#142B2B] truncate">
                             {preset.name}
                           </span>
-                          <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-white border border-[#E5E5E0] text-[#52524E] shrink-0">
+                          <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-white border border-[#DFECEA] text-[#3F605C] shrink-0">
                             {preset.langCodes.length} 种
                           </span>
                         </div>
-                        <p className="text-[12px] text-[#71717A] mt-1 leading-relaxed line-clamp-2">
+                        <p className="text-[12px] text-[#657E7C] mt-1 leading-relaxed line-clamp-2">
                           {formatPresetLangSummary(preset.langCodes)}
                         </p>
                       </div>
@@ -272,7 +272,7 @@ export const LanguagePresetModal: React.FC<LanguagePresetModalProps> = ({
                             onApplyPreset(preset);
                             onClose();
                           }}
-                          className="px-2.5 py-1.5 rounded-lg bg-[#0F766E] hover:bg-[#0D655E] text-white text-[12px] font-medium cursor-pointer"
+                          className="px-2.5 py-1.5 rounded-lg bg-[#078463] hover:bg-[#056F53] text-white text-[12px] font-medium cursor-pointer"
                         >
                           选中
                         </button>
@@ -280,7 +280,7 @@ export const LanguagePresetModal: React.FC<LanguagePresetModalProps> = ({
                           type="button"
                           onClick={() => enterEditFromManage(preset)}
                           title="编辑预设"
-                          className="w-8 h-8 rounded-lg bg-white border border-[#E5E5E0] hover:border-[#18181B] text-[#52524E] hover:text-[#18181B] flex items-center justify-center cursor-pointer"
+                          className="w-8 h-8 rounded-lg bg-white border border-[#DFECEA] hover:border-[#142B2B] text-[#3F605C] hover:text-[#142B2B] flex items-center justify-center cursor-pointer"
                         >
                           <Pencil className="w-3.5 h-3.5" />
                         </button>
@@ -291,7 +291,7 @@ export const LanguagePresetModal: React.FC<LanguagePresetModalProps> = ({
                           className={`h-8 rounded-lg border text-[12px] font-medium inline-flex items-center justify-center transition-colors cursor-pointer ${
                             isConfirming
                               ? 'px-2.5 bg-rose-600 border-rose-600 text-white'
-                              : 'w-8 bg-white border-[#E5E5E0] hover:border-rose-300 text-[#71717A] hover:text-rose-600'
+                              : 'w-8 bg-white border-[#DFECEA] hover:border-rose-300 text-[#657E7C] hover:text-rose-600'
                           }`}
                         >
                           {isConfirming ? '确认删除' : <Trash2 className="w-3.5 h-3.5" />}
@@ -303,11 +303,11 @@ export const LanguagePresetModal: React.FC<LanguagePresetModalProps> = ({
               )}
             </div>
 
-            <div className="px-5 py-3 border-t border-[#EFEFEC] bg-[#FAFAF8] flex items-center justify-between">
+            <div className="px-5 py-3 border-t border-[#E8F2F0] bg-[#F8FBFA] flex items-center justify-between">
               <button
                 type="button"
                 onClick={enterCreateFromManage}
-                className="px-3.5 py-1.5 rounded-lg border border-[#D4D4CE] bg-white hover:border-[#18181B] text-[#18181B] text-[12.5px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                className="px-3.5 py-1.5 rounded-lg border border-[#C4DBD5] bg-white hover:border-[#142B2B] text-[#142B2B] text-[12.5px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
                 新建预设
@@ -315,7 +315,7 @@ export const LanguagePresetModal: React.FC<LanguagePresetModalProps> = ({
               <button
                 type="button"
                 onClick={onClose}
-                className="px-4 py-1.5 rounded-lg bg-[#18181B] hover:bg-[#27272A] text-white text-[13px] font-medium cursor-pointer"
+                className="btn-studio-primary px-5 py-2 rounded-xl text-white text-[13px] font-semibold cursor-pointer"
               >
                 完成
               </button>
@@ -324,9 +324,9 @@ export const LanguagePresetModal: React.FC<LanguagePresetModalProps> = ({
         ) : (
           /* Create / Edit Form View */
           <form onSubmit={handleSubmit} className="flex-1 flex flex-col min-h-0">
-            <div className="px-5 pt-4 pb-3 space-y-3 border-b border-[#EFEFEC]">
+            <div className="px-5 pt-4 pb-3 space-y-3 border-b border-[#E8F2F0]">
               <div>
-                <label className="block text-[12px] font-semibold text-[#3F3F46] mb-1.5">
+                <label className="block text-[12px] font-semibold text-[#355551] mb-1.5">
                   预设名称
                 </label>
                 <input
@@ -339,14 +339,14 @@ export const LanguagePresetModal: React.FC<LanguagePresetModalProps> = ({
                     if (errorText) setErrorText('');
                   }}
                   placeholder="例如：欧美主流、东南亚、全量出海"
-                  className="w-full px-3 py-2 text-[13px] bg-[#FAFAF8] border border-[#E5E5E0] rounded-lg focus:outline-none focus:border-[#0F766E] focus:bg-white"
+                  className="w-full px-3 py-2 text-[13px] bg-[#F8FBFA] border border-[#DFECEA] rounded-lg focus:outline-none focus:border-[#078463] focus:bg-white"
                 />
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-[12px] text-[#71717A]">
+                <span className="text-[12px] text-[#657E7C]">
                   已选{' '}
-                  <span className="text-[#0F766E] font-semibold font-mono">
+                  <span className="text-[#078463] font-semibold font-mono">
                     {draftCodes.length}
                   </span>
                   /{MAX_SELECTED_LANGUAGES} 种语言
@@ -359,7 +359,7 @@ export const LanguagePresetModal: React.FC<LanguagePresetModalProps> = ({
                         setDraftCodes(sanitizeLangCodes(currentSelectedCodes));
                         setErrorText('');
                       }}
-                      className="text-[#0F766E] hover:underline font-medium cursor-pointer"
+                      className="text-[#078463] hover:underline font-medium cursor-pointer"
                     >
                       导入当前已选 ({currentSelectedCodes.length})
                     </button>
@@ -368,7 +368,7 @@ export const LanguagePresetModal: React.FC<LanguagePresetModalProps> = ({
                     <button
                       type="button"
                       onClick={() => setDraftCodes([])}
-                      className="text-[#71717A] hover:text-[#18181B] cursor-pointer"
+                      className="text-[#657E7C] hover:text-[#142B2B] cursor-pointer"
                     >
                       清空
                     </button>
@@ -377,13 +377,13 @@ export const LanguagePresetModal: React.FC<LanguagePresetModalProps> = ({
               </div>
 
               <div className="relative">
-                <Search className="w-4 h-4 text-[#A1A1AA] absolute left-3 top-1/2 -translate-y-1/2" />
+                <Search className="w-4 h-4 text-[#8DA7A4] absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder="搜索语言或地区..."
-                  className="w-full pl-9 pr-3 py-1.5 text-[12.5px] bg-[#FAFAF8] border border-[#E5E5E0] rounded-lg focus:outline-none focus:border-[#0F766E] focus:bg-white"
+                  className="w-full pl-9 pr-3 py-1.5 text-[12.5px] bg-[#F8FBFA] border border-[#DFECEA] rounded-lg focus:outline-none focus:border-[#078463] focus:bg-white"
                 />
               </div>
 
@@ -404,19 +404,19 @@ export const LanguagePresetModal: React.FC<LanguagePresetModalProps> = ({
                     onClick={() => toggleDraftLang(lang.code)}
                     className={`relative text-left px-3 py-2 rounded-lg border transition-colors cursor-pointer ${
                       selected
-                        ? 'border-[#0F766E] bg-teal-50/75 text-[#0F766E]'
+                        ? 'border-[#078463] bg-emerald-50/75 text-[#078463]'
                         : disabled
-                        ? 'border-[#EFEFEC] bg-[#F7F7F5] text-[#A1A1AA] cursor-not-allowed'
-                        : 'border-[#E5E5E0] bg-white hover:border-[#18181B] text-[#18181B]'
+                        ? 'border-[#E8F2F0] bg-[#F6FAF9] text-[#8DA7A4] cursor-not-allowed'
+                        : 'border-[#DFECEA] bg-white hover:border-[#142B2B] text-[#142B2B]'
                     }`}
                   >
                     {selected && (
-                      <Check className="w-3.5 h-3.5 text-[#0F766E] absolute top-2.5 right-2.5 stroke-[2.5]" />
+                      <Check className="w-3.5 h-3.5 text-[#078463] absolute top-2.5 right-2.5 stroke-[2.5]" />
                     )}
                     <div className="text-[12.5px] font-semibold truncate pr-5">
                       {lang.name}
                     </div>
-                    <div className="text-[11px] text-[#71717A] truncate">
+                    <div className="text-[11px] text-[#657E7C] truncate">
                       {lang.nativeName}
                     </div>
                   </button>
@@ -424,7 +424,7 @@ export const LanguagePresetModal: React.FC<LanguagePresetModalProps> = ({
               })}
             </div>
 
-            <div className="px-5 py-3 border-t border-[#EFEFEC] bg-[#FAFAF8] flex items-center justify-between gap-3">
+            <div className="px-5 py-3 border-t border-[#E8F2F0] bg-[#F8FBFA] flex items-center justify-between gap-3">
               <div>
                 {view === 'edit' && activePresetId && (
                   <button
@@ -454,13 +454,13 @@ export const LanguagePresetModal: React.FC<LanguagePresetModalProps> = ({
                       onClose();
                     }
                   }}
-                  className="px-3.5 py-1.5 rounded-lg border border-[#D4D4CE] bg-white hover:border-[#18181B] text-[#3F3F46] text-[13px] font-medium cursor-pointer"
+                  className="px-3.5 py-1.5 rounded-lg border border-[#C4DBD5] bg-white hover:border-[#142B2B] text-[#355551] text-[13px] font-medium cursor-pointer"
                 >
                   取消
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-1.5 rounded-lg bg-[#18181B] hover:bg-[#27272A] text-white text-[13px] font-medium cursor-pointer"
+                  className="btn-studio-primary px-5 py-2 rounded-xl text-white text-[13px] font-semibold cursor-pointer"
                 >
                   保存预设
                 </button>

@@ -37,26 +37,26 @@ export const MoreLanguagesModal: React.FC<MoreLanguagesModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-[#18181B]/40 backdrop-blur-[2px] flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-[#142B2B]/40 backdrop-blur-[2px] flex items-center justify-center p-4"
       onClick={onClose}
     >
       <div
-        className="studio-modal-enter bg-white rounded-2xl shadow-xl w-full max-w-xl max-h-[80vh] flex flex-col overflow-hidden border border-[#E2E2DC]"
+        className="studio-modal-enter bg-white rounded-2xl shadow-xl w-full max-w-xl max-h-[80vh] flex flex-col overflow-hidden border border-[#DCEBE7]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="px-5 py-3.5 border-b border-[#EFEFEC] flex items-center justify-between">
+        <div className="px-5 py-3.5 border-b border-[#E8F2F0] flex items-center justify-between">
           <div>
-            <h3 className="text-[15px] font-semibold text-[#18181B]">
+            <h3 className="text-[15px] font-semibold text-[#142B2B]">
               全部目标语言
             </h3>
-            <p className="text-[12px] text-[#71717A] mt-0.5">
-              已选 <span className="text-[#0F766E] font-semibold font-mono">{selectedCodes.length}</span>/{MAX_SELECTED_LANGUAGES}
+            <p className="text-[12px] text-[#657E7C] mt-0.5">
+              已选 <span className="text-[#078463] font-semibold font-mono">{selectedCodes.length}</span>/{MAX_SELECTED_LANGUAGES}
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="w-8 h-8 rounded-lg hover:bg-[#F4F4F2] flex items-center justify-center text-[#71717A] cursor-pointer"
+            className="w-8 h-8 rounded-lg hover:bg-[#F1F6F5] flex items-center justify-center text-[#657E7C] cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -64,13 +64,13 @@ export const MoreLanguagesModal: React.FC<MoreLanguagesModalProps> = ({
 
         <div className="px-5 pt-3 pb-2">
           <div className="relative">
-            <Search className="w-4 h-4 text-[#A1A1AA] absolute left-3 top-1/2 -translate-y-1/2" />
+            <Search className="w-4 h-4 text-[#8DA7A4] absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="搜索语言或地区..."
-              className="w-full pl-9 pr-3 py-2 text-[13px] bg-[#FAFAF8] border border-[#E5E5E0] rounded-lg focus:outline-none focus:border-[#0F766E] focus:bg-white"
+              className="w-full pl-9 pr-3 py-2 text-[13px] bg-[#F8FBFA] border border-[#DFECEA] rounded-lg focus:outline-none focus:border-[#078463] focus:bg-white"
             />
           </div>
         </div>
@@ -88,26 +88,26 @@ export const MoreLanguagesModal: React.FC<MoreLanguagesModalProps> = ({
                 onClick={() => onToggleLanguage(lang.code)}
                 className={`relative text-left px-3 py-2 rounded-lg border transition-colors cursor-pointer ${
                   selected
-                    ? 'border-[#0F766E] bg-teal-50/75 text-[#0F766E]'
+                    ? 'border-[#078463] bg-emerald-50/75 text-[#078463]'
                     : disabled
-                    ? 'border-[#EFEFEC] bg-[#F7F7F5] text-[#A1A1AA] cursor-not-allowed'
+                    ? 'border-[#E8F2F0] bg-[#F6FAF9] text-[#8DA7A4] cursor-not-allowed'
                     : generated
-                    ? 'border-[#CBE3DF] bg-[#F5FAF9] hover:border-[#0F766E] text-[#18181B]'
-                    : 'border-[#E5E5E0] bg-white hover:border-[#18181B] text-[#18181B]'
+                    ? 'border-[#A9E7D0] bg-[#F0FBF6] hover:border-[#078463] text-[#142B2B]'
+                    : 'border-[#DFECEA] bg-white hover:border-[#142B2B] text-[#142B2B]'
                 }`}
               >
                 {selected && (
-                  <Check className="w-3.5 h-3.5 text-[#0F766E] absolute top-2.5 right-2.5 stroke-[2.5]" />
+                  <Check className="w-3.5 h-3.5 text-[#078463] absolute top-2.5 right-2.5 stroke-[2.5]" />
                 )}
                 <div className="flex items-center gap-1.5 pr-5">
                   {generated && (
-                    <span className="w-1.5 h-1.5 rounded-full bg-[#0F766E] shrink-0" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#078463] shrink-0" />
                   )}
                   <span className="text-[12.5px] font-semibold truncate">
                     {lang.name}
                   </span>
                 </div>
-                <div className="text-[11px] text-[#71717A] truncate">
+                <div className="text-[11px] text-[#657E7C] truncate">
                   {lang.nativeName}
                   {generated ? ' · 已生成' : ''}
                 </div>
@@ -116,11 +116,11 @@ export const MoreLanguagesModal: React.FC<MoreLanguagesModalProps> = ({
           })}
         </div>
 
-        <div className="px-5 py-3 border-t border-[#EFEFEC] bg-[#FAFAF8] flex justify-end">
+        <div className="px-5 py-3 border-t border-[#E8F2F0] bg-[#F8FBFA] flex justify-end">
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-1.5 rounded-lg bg-[#18181B] hover:bg-[#27272A] text-white text-[13px] font-medium cursor-pointer"
+            className="btn-studio-primary px-5 py-2 rounded-xl text-white text-[13px] font-semibold cursor-pointer"
           >
             完成
           </button>

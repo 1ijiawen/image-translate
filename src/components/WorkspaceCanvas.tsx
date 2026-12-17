@@ -21,6 +21,8 @@ import {
   Folder,
   ShieldCheck,
   ShieldAlert,
+  Sparkles,
+  Languages,
 } from 'lucide-react';
 import type {
   TranslationMode,
@@ -29,7 +31,6 @@ import type {
 } from '../types';
 import { convertDataUriFormat, inferImageFormatFromSource } from '../utils/imageResize';
 import { CompareSlider } from './CompareSlider';
-import { SAMPLE_IMAGES, type SampleImageItem } from '../data/sampleImages';
 
 interface WorkspaceCanvasProps {
   mode: TranslationMode;
@@ -39,8 +40,6 @@ interface WorkspaceCanvasProps {
   isGenerating: boolean;
   onSelectPreviewImage: (id: string) => void;
   onSelectFiles: (files: FileList | File[], behavior?: 'auto' | 'append') => void;
-  onLoadSampleImage: (sample: SampleImageItem) => void;
-  loadingSampleId: string | null;
   selectedCardId: string | null;
   onSelectCard: (item: TranslationResultItem | null) => void;
   onRetryItem: (item: TranslationResultItem) => void;
@@ -98,8 +97,6 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
   isGenerating,
   onSelectPreviewImage,
   onSelectFiles,
-  onLoadSampleImage,
-  loadingSampleId,
   selectedCardId,
   onSelectCard,
   onRetryItem,
@@ -331,7 +328,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
     }
   };
 
-  // State 1: Studio Architectural Grid Empty Workspace
+  // State 1: Airy welcome studio (empty workspace)
   if (!sourceImage && results.length === 0) {
     return (
       <main
@@ -347,68 +344,88 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
             onSelectFiles(e.dataTransfer.files, 'auto');
           }
         }}
-        className="relative flex-1 flex flex-col items-center p-5 sm:p-8 lg:p-10 min-w-0 lg:h-full lg:overflow-auto studio-dot-grid"
+        className="relative flex-1 flex flex-col items-center p-4 sm:p-6 lg:p-7 min-w-0 lg:h-full lg:overflow-auto studio-dot-grid lg:rounded-[24px] lg:border lg:border-[#D8EBE5] lg:shadow-[0_24px_56px_-40px_rgba(12,104,85,0.32)]"
       >
+        <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-[inherit]" aria-hidden="true">
+          <div className="studio-hero-orb studio-drift -left-20 top-10 h-64 w-64 bg-emerald-300/35" />
+          <div
+            className="studio-hero-orb studio-drift -right-16 top-24 h-72 w-72 bg-sky-200/45"
+            style={{ animationDelay: '-3s' }}
+          />
+          <div className="studio-hero-orb -bottom-24 left-1/3 h-72 w-72 bg-emerald-200/30" />
+          <div className="studio-hero-grid absolute inset-0 opacity-80" />
+        </div>
+
         {/* Full-canvas drag highlight */}
         {stageDragging && (
-          <div className="pointer-events-none absolute inset-4 rounded-2xl border-2 border-dashed border-[#0F766E] bg-teal-50/40 z-20 flex items-center justify-center">
-            <div className="px-4 py-2 rounded-xl bg-white shadow-md border border-[#CBE3DF] text-[13px] font-semibold text-[#0F766E] inline-flex items-center gap-2">
+          <div className="pointer-events-none absolute inset-4 rounded-[22px] border-2 border-dashed border-emerald-400 bg-emerald-50/70 backdrop-blur-sm z-20 flex items-center justify-center">
+            <div className="px-5 py-3 rounded-2xl bg-white shadow-lg border border-[#A9E7D0] text-[13px] font-semibold text-[#078463] inline-flex items-center gap-2">
               <Upload className="w-4 h-4" />
               松开即可加载图片到工作区
             </div>
           </div>
         )}
 
-        <div className="w-full max-w-xl my-auto flex flex-col items-center text-center">
-          {/* Top micro tagline */}
-          <div className="text-[10.5px] font-mono uppercase tracking-[0.2em] text-[#71717A] mb-5">
-            AI IMAGE TRANSLATION
+        <div className="studio-rise studio-hero-card relative my-auto w-full max-w-[640px] rounded-[30px] px-5 py-8 sm:px-9 sm:py-10 flex flex-col items-center text-center">
+          <div className="studio-eyebrow mb-5">
+            <Sparkles className="w-3.5 h-3.5" />
+            AI Image Translation
           </div>
 
-          {/* Centered Studio Brand Icon */}
-          <img
-            src="/brand-icon.png"
-            alt="Image Translate"
+          {/* Brand icon as a tactile, tappable studio tile */}
+          <button
+            type="button"
             onClick={onTriggerUpload}
-            className="w-16 h-16 object-contain cursor-pointer hover:scale-[1.03] active:scale-[0.98] transition-transform mb-6 drop-shadow-[0_6px_12px_rgba(24,24,27,0.12)]"
-          />
+            title="选择本地图片"
+            className="studio-brand-tile group w-[78px] h-[78px] rounded-[24px] p-3.5 mb-5 cursor-pointer transition-transform duration-200 hover:-translate-y-0.5 hover:scale-[1.025] active:scale-[0.98]"
+          >
+            <img
+              src="/brand-icon.png"
+              alt="Image Translate"
+              className="w-full h-full object-contain transition-transform duration-300 group-hover:rotate-[-4deg]"
+            />
+          </button>
 
-          {/* Hero Headline & Subtitle */}
-          <h2 className="text-[22px] sm:text-[25px] font-semibold tracking-tight text-[#18181B] text-balance">
-            一键图片多语言本地化
+          {/* Hero headline & supporting copy */}
+          <h2 className="text-[26px] sm:text-[34px] font-bold tracking-[-0.035em] leading-[1.2] text-[#142B2B] text-balance">
+            <span className="inline-block whitespace-nowrap">一键图片</span>
+            <span className="studio-gradient-text inline-block whitespace-nowrap">多语言本地化</span>
           </h2>
-          <p className="text-[13px] text-[#71717A] mt-2 leading-relaxed text-pretty max-w-lg">
-            拖入或上传 1 张图片自动进入「单图模式」，多张图片自动进入「多图模式」
+          <p className="mt-3 max-w-[470px] text-[13px] sm:text-[13.5px] leading-relaxed text-[#637D79] text-pretty">
+            上传商品图、海报或 App 截图，AI 自动提取图中文字并原位重绘，一键生成多种语言版本。
           </p>
 
-          {/* Compact 3-Step Flow Hint */}
-          <div className="mt-5 flex flex-wrap items-center justify-center gap-x-5 gap-y-1.5 text-[11.5px] text-[#71717A]">
-            <span className="inline-flex items-center gap-1.5">
-              <span className="w-4 h-4 rounded-full bg-white border border-[#DCDCD6] text-[10px] font-mono font-semibold text-[#52524E] inline-flex items-center justify-center">
-                1
+          {/* Three calm, scannable workflow steps */}
+          <div className="studio-steps mt-6 w-full max-w-[510px]">
+            <div className="studio-step flex items-center gap-2.5 px-3 py-2.5 text-left">
+              <span className="studio-step-number">1</span>
+              <span className="min-w-0">
+                <span className="block text-[12px] font-semibold text-[#234A44] whitespace-nowrap">上传源图片</span>
+                <span className="block mt-0.5 text-[10.5px] text-[#78928D] whitespace-nowrap">点击、拖拽或粘贴</span>
               </span>
-              上传源图片
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="w-4 h-4 rounded-full bg-white border border-[#DCDCD6] text-[10px] font-mono font-semibold text-[#52524E] inline-flex items-center justify-center">
-                2
+            </div>
+            <div className="studio-step flex items-center gap-2.5 px-3 py-2.5 text-left">
+              <span className="studio-step-number">2</span>
+              <span className="min-w-0">
+                <span className="block text-[12px] font-semibold text-[#234A44] whitespace-nowrap">选择语种与参数</span>
+                <span className="block mt-0.5 text-[10.5px] text-[#78928D] whitespace-nowrap">单图 / 多图批量</span>
               </span>
-              右侧选择语种与参数
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="w-4 h-4 rounded-full bg-white border border-[#DCDCD6] text-[10px] font-mono font-semibold text-[#52524E] inline-flex items-center justify-center">
-                3
+            </div>
+            <div className="studio-step flex items-center gap-2.5 px-3 py-2.5 text-left">
+              <span className="studio-step-number">3</span>
+              <span className="min-w-0">
+                <span className="block text-[12px] font-semibold text-[#234A44] whitespace-nowrap">生成并对比下载</span>
+                <span className="block mt-0.5 text-[10.5px] text-[#78928D] whitespace-nowrap">保持原尺寸与格式</span>
               </span>
-              生成并对比下载
-            </span>
+            </div>
           </div>
 
-          {/* Primary Action Button Cluster */}
-          <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
+          {/* Primary actions */}
+          <div className="mt-7 flex w-full sm:w-auto flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center justify-center gap-2.5">
             <button
               type="button"
               onClick={onTriggerUpload}
-              className="h-10 px-5 rounded-xl btn-studio-primary text-[13.5px] font-medium inline-flex items-center gap-2 cursor-pointer"
+              className="btn-studio-primary h-12 px-6 rounded-[15px] text-[14px] font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <ImageIcon className="w-4 h-4" />
               选择本地图片
@@ -416,36 +433,27 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
             <button
               type="button"
               onClick={onOpenSettings}
-              className="h-10 px-4 rounded-xl bg-white hover:bg-[#FAFAF8] border border-[#E5E5E0] hover:border-[#CFCFC8] text-[#27272A] text-[13px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer shadow-2xs"
+              className="h-12 px-5 rounded-[15px] bg-white/85 hover:bg-white border border-[#CFE9DF] hover:border-[#8CDDC1] text-[#284C48] text-[13.5px] font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 transition-all cursor-pointer shadow-[0_6px_18px_-14px_rgba(8,132,99,0.35)] hover:shadow-[0_8px_20px_-14px_rgba(8,132,99,0.4)]"
             >
-              <SlidersHorizontal className="w-3.5 h-3.5 text-[#71717A]" />
+              <SlidersHorizontal className="w-3.5 h-3.5 text-[#078463]" />
               配置模型与 Key
             </button>
           </div>
 
-          {/* Lightweight Sample Image Quick-Try Row */}
-          <div className="mt-4 flex flex-wrap items-center justify-center gap-1 text-[12px] text-[#71717A]">
-            <span>试试示例图片：</span>
-            {SAMPLE_IMAGES.map((sample, idx) => (
-              <React.Fragment key={sample.id}>
-                {idx > 0 && (
-                  <span className="text-[#D4D4CE] select-none" aria-hidden="true">
-                    /
-                  </span>
-                )}
-                <button
-                  type="button"
-                  disabled={loadingSampleId !== null}
-                  onClick={() => onLoadSampleImage(sample)}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[#52524E] hover:text-[#0F766E] hover:bg-white/90 border border-transparent hover:border-[#CBE3DF] transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-wait"
-                >
-                  {loadingSampleId === sample.id && (
-                    <Loader2 className="w-3 h-3 animate-spin text-[#0F766E]" />
-                  )}
-                  <span>{sample.label}</span>
-                </button>
-              </React.Fragment>
-            ))}
+          {/* Quiet reassurance strip */}
+          <div className="mt-6 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-[10.5px] font-medium text-[#78928D]">
+            <span className="inline-flex items-center gap-1.5">
+              <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
+              项目历史本地留存
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <Languages className="w-3.5 h-3.5 text-emerald-500" />
+              36 种出海语言
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <ImageIcon className="w-3.5 h-3.5 text-emerald-500" />
+              PNG · JPG · WEBP
+            </span>
           </div>
         </div>
       </main>
@@ -471,19 +479,19 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
             );
           }
         }}
-        className="relative flex-1 flex flex-col min-w-0 lg:h-full lg:overflow-hidden studio-dot-grid"
+        className="relative flex-1 flex flex-col min-w-0 lg:h-full lg:overflow-hidden studio-dot-grid lg:rounded-[24px] lg:border lg:border-[#D8EBE5] lg:shadow-[0_24px_56px_-40px_rgba(12,104,85,0.32)]"
       >
         {stageDragging && (
-          <div className="pointer-events-none absolute inset-4 rounded-2xl border-2 border-dashed border-[#0F766E] bg-teal-50/40 z-20 flex items-center justify-center">
-            <div className="px-4 py-2 rounded-xl bg-white shadow-md border border-[#CBE3DF] text-[13px] font-semibold text-[#0F766E] inline-flex items-center gap-2">
+          <div className="pointer-events-none absolute inset-4 rounded-[20px] border-2 border-dashed border-emerald-400 bg-emerald-50/70 backdrop-blur-sm z-20 flex items-center justify-center">
+            <div className="px-5 py-3 rounded-2xl bg-white shadow-lg border border-[#A9E7D0] text-[13px] font-semibold text-[#078463] inline-flex items-center gap-2">
               <Upload className="w-4 h-4" />
               {isManyToOne ? '松开即可追加到多图队列' : '松开即可加载图片（多图将自动切到多图模式）'}
             </div>
           </div>
         )}
         {isManyToOne && sourceImages.length > 1 && (
-          <div className="px-4 py-2 bg-[#FAFAF8] border-b border-[#EFEFEC] flex items-center gap-2 overflow-x-auto shrink-0">
-            <span className="text-[11.5px] font-medium text-[#71717A] shrink-0">
+          <div className="px-4 py-2 bg-[#F8FBFA]/90 border-b border-[#E8F2F0] flex items-center gap-2 overflow-x-auto shrink-0">
+            <span className="text-[11.5px] font-medium text-[#657E7C] shrink-0">
               待翻译队列 ({sourceImages.length} 张)
             </span>
             {sourceImages.map((img, idx) => {
@@ -496,8 +504,8 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                   title={img.name}
                   className={`px-2 py-1 rounded-lg border text-[11.5px] inline-flex items-center gap-1.5 shrink-0 max-w-[180px] transition-colors cursor-pointer ${
                     active
-                      ? 'border-[#0F766E] bg-white text-[#0F766E] font-semibold shadow-2xs'
-                      : 'border-[#E5E5E0] bg-white/70 hover:bg-white text-[#52524E]'
+                      ? 'border-[#078463] bg-white text-[#078463] font-semibold shadow-2xs'
+                      : 'border-[#DFECEA] bg-white/70 hover:bg-white text-[#3F605C]'
                   }`}
                 >
                   <img
@@ -513,24 +521,24 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
             })}
           </div>
         )}
-        <div className="min-h-11 py-1.5 px-4 bg-white border-b border-[#EFEFEC] flex flex-wrap items-center justify-between gap-2 text-[12.5px] shrink-0">
+        <div className="min-h-[52px] py-2 px-4 bg-white/90 backdrop-blur border-b border-[#E8F2F0] flex flex-wrap items-center justify-between gap-2 text-[12.5px] shrink-0">
           <div className="flex items-center gap-2 min-w-0">
-            <span className="font-semibold text-[#18181B] shrink-0">待翻译原图</span>
-            <span className="text-[11.5px] font-mono text-[#71717A] truncate">
+            <span className="font-semibold text-[#142B2B] shrink-0">待翻译原图</span>
+            <span className="text-[11.5px] font-mono text-[#657E7C] truncate">
               {sourceImage.name} · {sourceImage.width}×{sourceImage.height}
             </span>
           </div>
           <div className="flex items-center gap-2">
-            <span className="hidden lg:inline text-[11px] text-[#A1A1AA]">
+            <span className="hidden lg:inline text-[11px] text-[#8DA7A4]">
               滚轮缩放{previewScale > 1 ? ' · 拖拽平移' : ''}
             </span>
-            <div className="inline-flex items-center rounded-lg border border-[#E5E5E0] bg-[#FAFAF8] p-0.5">
+            <div className="inline-flex items-center rounded-lg border border-[#DFECEA] bg-[#F8FBFA] p-0.5">
               <button
                 type="button"
                 disabled={previewScale <= 1}
                 onClick={() => applyPreviewScale(previewScale - 0.5)}
                 title="缩小"
-                className="w-6 h-6 rounded-md hover:bg-[#EFEFEC] text-[#3F3F46] flex items-center justify-center cursor-pointer disabled:opacity-40"
+                className="w-6 h-6 rounded-md hover:bg-[#E8F2F0] text-[#355551] flex items-center justify-center cursor-pointer disabled:opacity-40"
               >
                 <ZoomOut className="w-3.5 h-3.5" />
               </button>
@@ -538,7 +546,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                 type="button"
                 onClick={() => applyPreviewScale(1)}
                 title="重置为 100%"
-                className="px-1.5 text-[11.5px] font-mono text-[#18181B] min-w-[44px] text-center hover:text-[#0F766E] cursor-pointer"
+                className="px-1.5 text-[11.5px] font-mono text-[#142B2B] min-w-[44px] text-center hover:text-[#078463] cursor-pointer"
               >
                 {Math.round(previewScale * 100)}%
               </button>
@@ -547,7 +555,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                 disabled={previewScale >= 5}
                 onClick={() => applyPreviewScale(previewScale + 0.5)}
                 title="放大"
-                className="w-6 h-6 rounded-md hover:bg-[#EFEFEC] text-[#3F3F46] flex items-center justify-center cursor-pointer disabled:opacity-40"
+                className="w-6 h-6 rounded-md hover:bg-[#E8F2F0] text-[#355551] flex items-center justify-center cursor-pointer disabled:opacity-40"
               >
                 <ZoomIn className="w-3.5 h-3.5" />
               </button>
@@ -556,7 +564,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                   type="button"
                   onClick={() => applyPreviewScale(1)}
                   title="恢复原比例"
-                  className="w-6 h-6 rounded-md hover:bg-[#EFEFEC] text-[#71717A] hover:text-[#18181B] flex items-center justify-center cursor-pointer"
+                  className="w-6 h-6 rounded-md hover:bg-[#E8F2F0] text-[#657E7C] hover:text-[#142B2B] flex items-center justify-center cursor-pointer"
                 >
                   <RotateCcw className="w-3 h-3" />
                 </button>
@@ -565,7 +573,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
             <button
               type="button"
               onClick={() => onRemoveSourceImage(sourceImage.id)}
-              className="px-2.5 py-1 rounded-lg border border-[#E5E5E0] bg-white hover:bg-rose-50 hover:border-rose-200 hover:text-rose-600 text-[#52524E] text-[12px] font-medium inline-flex items-center gap-1 transition-colors cursor-pointer"
+              className="px-2.5 py-1 rounded-lg border border-[#DFECEA] bg-white hover:bg-rose-50 hover:border-rose-200 hover:text-rose-600 text-[#3F605C] text-[12px] font-medium inline-flex items-center gap-1 transition-colors cursor-pointer"
             >
               <Trash2 className="w-3.5 h-3.5" />
               移除
@@ -635,41 +643,41 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
           if (isSelectable) onSelectCard(item);
         }}
         title={isSelectable ? (isSelected ? '点击取消选中' : '点击选中此卡，在右侧修改配置重绘') : undefined}
-        className={`rounded-xl border bg-white overflow-hidden flex flex-col transition-all ${
+        className={`rounded-2xl border bg-white overflow-hidden flex flex-col transition-all ${
           isSelected
-            ? 'border-[#0F766E] ring-2 ring-[#0F766E]/25 shadow-sm'
+            ? 'border-[#29BE95] ring-2 ring-emerald-300/30 shadow-[0_16px_34px_-24px_rgba(8,132,99,0.45)]'
             : isSelectable
-              ? 'border-[#E5E5E0] hover:border-[#0F766E]/45 cursor-pointer'
-              : 'border-[#E5E5E0]'
+              ? 'border-[#DDEBE8] hover:border-[#69D4B5] cursor-pointer shadow-[0_12px_28px_-24px_rgba(12,104,85,0.25)] hover:shadow-[0_16px_34px_-24px_rgba(12,104,85,0.32)]'
+              : 'border-[#DDEBE8] shadow-[0_12px_28px_-24px_rgba(12,104,85,0.2)]'
         }`}
       >
         {/* Card Header */}
         <div
           className={`h-10 px-3.5 border-b flex items-center justify-between gap-2 shrink-0 transition-colors ${
-            isSelected ? 'bg-[#F5FAF9]/80 border-[#CBE3DF]' : 'border-[#EFEFEC]'
+            isSelected ? 'bg-[#F0FBF6]/80 border-[#A9E7D0]' : 'border-[#E8F2F0]'
           }`}
         >
           <div className="flex items-center gap-2 min-w-0">
             {isSelected && (
-              <span className="px-1.5 py-0.5 rounded bg-[#0F766E] text-white text-[10px] font-semibold shrink-0">
+              <span className="px-1.5 py-0.5 rounded bg-[#078463] text-white text-[10px] font-semibold shrink-0">
                 已选中
               </span>
             )}
-            <span className="text-[12.5px] font-semibold text-[#18181B] shrink-0">
+            <span className="text-[12.5px] font-semibold text-[#142B2B] shrink-0">
               {item.language.name}
             </span>
             {item.language.nativeName && item.language.nativeName !== item.language.name && (
-              <span className="text-[11px] text-[#71717A] truncate">
+              <span className="text-[11px] text-[#657E7C] truncate">
                 {item.language.nativeName}
               </span>
             )}
             {item.variantIndex > 1 && (
-              <span className="text-[10.5px] font-mono px-1.5 rounded bg-[#F4F4F2] text-[#71717A] shrink-0">
+              <span className="text-[10.5px] font-mono px-1.5 rounded bg-[#F1F6F5] text-[#657E7C] shrink-0">
                 #{item.variantIndex}
               </span>
             )}
             {item.status === 'success' && item.qcStatus === 'pending' && (
-              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-teal-50 border border-[#CBE3DF] text-[10px] font-medium text-[#0F766E] shrink-0">
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-50 border border-[#A9E7D0] text-[10px] font-medium text-[#078463] shrink-0">
                 <Loader2 className="w-2.5 h-2.5 animate-spin" />
                 质检中
               </span>
@@ -704,7 +712,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
               </span>
             )}
           </div>
-          <div className="flex items-center gap-1.5 shrink-0 text-[11px] font-mono tabular-nums text-[#71717A]">
+          <div className="flex items-center gap-1.5 shrink-0 text-[11px] font-mono tabular-nums text-[#657E7C]">
             {item.outputWidth && item.outputHeight ? (
               <span
                 title={
@@ -715,7 +723,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                     ? `已对齐至原图尺寸 ${item.outputWidth}×${item.outputHeight}（模型原始输出 ${item.rawOutputWidth}×${item.rawOutputHeight}）`
                     : `输出尺寸 ${item.outputWidth}×${item.outputHeight}`
                 }
-                className="px-1.5 py-0.5 rounded font-medium bg-teal-50/80 text-[#0F766E]"
+                className="px-1.5 py-0.5 rounded font-medium bg-emerald-50/80 text-[#078463]"
               >
                 {item.outputWidth}×{item.outputHeight}
               </span>
@@ -742,9 +750,9 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                 decoding="async"
                 className="absolute inset-0 w-full h-full object-cover opacity-15"
               />
-              <div className="relative z-10 bg-white/95 px-5 py-3.5 rounded-xl shadow-sm border border-[#E5E5E0] flex flex-col items-center gap-2 max-w-[240px]">
-                <Loader2 className="w-5 h-5 text-[#0F766E] animate-spin" />
-                <div className="text-[13px] font-semibold text-[#18181B]">
+              <div className="relative z-10 bg-white/95 px-5 py-3.5 rounded-xl shadow-sm border border-[#DFECEA] flex flex-col items-center gap-2 max-w-[240px]">
+                <Loader2 className="w-5 h-5 text-[#078463] animate-spin" />
+                <div className="text-[13px] font-semibold text-[#142B2B]">
                   {item.status === 'queued'
                     ? '排队中...'
                     : `正在翻译为 ${item.language.name}`}
@@ -776,7 +784,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                   <div className="w-10 h-10 rounded-full bg-rose-50 text-rose-600 flex items-center justify-center shrink-0">
                     <AlertTriangle className="w-5 h-5" />
                   </div>
-                  <div className="text-[13px] font-semibold text-[#18181B]">
+                  <div className="text-[13px] font-semibold text-[#142B2B]">
                     {isModelNotOpen
                       ? '当前账号尚未开通该模型'
                       : isRateLimit
@@ -797,7 +805,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                           e.stopPropagation();
                           onOpenSettings();
                         }}
-                        className="px-3 py-1.5 rounded-lg border border-[#E5E5E0] bg-white hover:bg-[#F4F4F2] text-[#18181B] text-[12px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                        className="px-3 py-1.5 rounded-lg border border-[#DFECEA] bg-white hover:bg-[#F1F6F5] text-[#142B2B] text-[12px] font-medium inline-flex items-center gap-1 cursor-pointer"
                       >
                         <SlidersHorizontal className="w-3 h-3" />
                         切换模型
@@ -810,7 +818,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                           e.stopPropagation();
                           onOpenSettings();
                         }}
-                        className="px-2.5 py-1.5 rounded-lg border border-[#E5E5E0] bg-white hover:bg-[#F4F4F2] text-[#18181B] text-[12px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                        className="px-2.5 py-1.5 rounded-lg border border-[#DFECEA] bg-white hover:bg-[#F1F6F5] text-[#142B2B] text-[12px] font-medium inline-flex items-center gap-1 cursor-pointer"
                       >
                         <SlidersHorizontal className="w-3 h-3" />
                         调整并发
@@ -824,7 +832,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                         onRetryItem(item);
                       }}
                       title="沿用该卡片原参数重试（仅读取当前设置中的模型）"
-                      className="px-3 py-1.5 rounded-lg bg-[#0F766E] hover:bg-[#0D655E] disabled:opacity-40 text-white text-[12px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                      className="px-3 py-1.5 rounded-lg bg-[#078463] hover:bg-[#056F53] disabled:opacity-40 text-white text-[12px] font-medium inline-flex items-center gap-1 cursor-pointer"
                     >
                       <RefreshCw className="w-3 h-3" />
                       重试
@@ -845,7 +853,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                 className="max-h-full max-w-full object-contain rounded-lg transition-all"
               />
               {item.qcStatus === 'pending' && (
-                <div className="pointer-events-none absolute top-3 left-3 px-2 py-1 rounded-md bg-white/95 border border-[#CBE3DF] shadow-xs text-[11px] font-medium text-[#0F766E] inline-flex items-center gap-1.5">
+                <div className="pointer-events-none absolute top-3 left-3 px-2 py-1 rounded-md bg-white/95 border border-[#A9E7D0] shadow-xs text-[11px] font-medium text-[#078463] inline-flex items-center gap-1.5">
                   <Loader2 className="w-3 h-3 animate-spin" />
                   AI 质检中...
                 </div>
@@ -866,11 +874,11 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
         </div>
 
         {/* Card Footer */}
-        <div className="h-11 px-3.5 border-t border-[#EFEFEC] bg-white flex items-center justify-between gap-2 shrink-0">
+        <div className="h-11 px-3.5 border-t border-[#E8F2F0] bg-white flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center min-w-0 flex-1">
             <span
               title={item.model ? `${exportFileName}（模型：${item.model}）` : exportFileName}
-              className="text-[11.5px] font-mono text-[#52524E] truncate min-w-0"
+              className="text-[11.5px] font-mono text-[#3F605C] truncate min-w-0"
             >
               {exportFileName}
             </span>
@@ -887,7 +895,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                   }}
                   title="按原参数重新生成"
                   aria-label="按原参数重新生成"
-                  className="h-7 w-7 rounded-lg border border-[#E5E5E0] bg-white hover:bg-[#F5FAF9] hover:border-[#99D5CE] hover:text-[#0F766E] active:scale-[0.97] disabled:opacity-40 disabled:pointer-events-none text-[#52524E] shadow-[0_1px_2px_rgba(0,0,0,0.03)] inline-flex items-center justify-center transition-all cursor-pointer"
+                  className="h-7 w-7 rounded-lg border border-[#DFECEA] bg-white hover:bg-[#F0FBF6] hover:border-[#79DDBD] hover:text-[#078463] active:scale-[0.97] disabled:opacity-40 disabled:pointer-events-none text-[#3F605C] shadow-[0_1px_2px_rgba(0,0,0,0.03)] inline-flex items-center justify-center transition-all cursor-pointer"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
                 </button>
@@ -899,9 +907,9 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                     setLightboxItem(item);
                   }}
                   title="大图查看与滑块对比"
-                  className="h-7 px-2.5 rounded-lg border border-[#E5E5E0] bg-white hover:bg-[#F4F4F2] hover:border-[#D4D4CE] active:scale-[0.97] text-[#27272A] text-[12px] font-medium shadow-[0_1px_2px_rgba(0,0,0,0.03)] inline-flex items-center gap-1.5 transition-all cursor-pointer"
+                  className="h-7 px-2.5 rounded-lg border border-[#DFECEA] bg-white hover:bg-[#F1F6F5] hover:border-[#C4DBD5] active:scale-[0.97] text-[#1E4340] text-[12px] font-medium shadow-[0_1px_2px_rgba(0,0,0,0.03)] inline-flex items-center gap-1.5 transition-all cursor-pointer"
                 >
-                  <Eye className="w-3.5 h-3.5 text-[#52524E]" />
+                  <Eye className="w-3.5 h-3.5 text-[#3F605C]" />
                   查看
                 </button>
                 <button
@@ -911,7 +919,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                     handleDownloadSingleImage(item);
                   }}
                   title="下载翻译结果图片"
-                  className="h-7 px-2.5 rounded-lg bg-[#18181B] hover:bg-[#27272A] active:scale-[0.97] text-white text-[12px] font-medium shadow-[0_1px_2px_rgba(24,24,27,0.16)] inline-flex items-center gap-1.5 transition-all cursor-pointer"
+                  className="h-7 px-2.5 rounded-lg bg-[#078463] hover:bg-[#056F53] active:scale-[0.97] text-white text-[12px] font-medium shadow-[0_3px_8px_-4px_rgba(7,132,99,0.5)] inline-flex items-center gap-1.5 transition-all cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5" />
                   下载
@@ -939,21 +947,21 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
           onSelectFiles(e.dataTransfer.files, 'auto');
         }
       }}
-      className="relative flex-1 flex flex-col min-w-0 lg:h-full lg:overflow-hidden studio-dot-grid"
+      className="relative flex-1 flex flex-col min-w-0 lg:h-full lg:overflow-hidden studio-dot-grid lg:rounded-[24px] lg:border lg:border-[#D8EBE5] lg:shadow-[0_24px_56px_-40px_rgba(12,104,85,0.32)]"
     >
       {stageDragging && (
-        <div className="pointer-events-none absolute inset-4 rounded-2xl border-2 border-dashed border-[#0F766E] bg-teal-50/40 z-20 flex items-center justify-center">
-          <div className="px-4 py-2 rounded-xl bg-white shadow-md border border-[#CBE3DF] text-[13px] font-semibold text-[#0F766E] inline-flex items-center gap-2">
+        <div className="pointer-events-none absolute inset-4 rounded-[20px] border-2 border-dashed border-emerald-400 bg-emerald-50/70 backdrop-blur-sm z-20 flex items-center justify-center">
+          <div className="px-5 py-3 rounded-2xl bg-white shadow-lg border border-[#A9E7D0] text-[13px] font-semibold text-[#078463] inline-flex items-center gap-2">
             <Upload className="w-4 h-4" />
             松开即可载入新任务（1张=单图模式，多张=多图模式）
           </div>
         </div>
       )}
       {/* Unified Minimal Results Toolbar (Dual Source + Language Filters) */}
-      <div className="bg-white border-b border-[#EFEFEC] shrink-0">
+      <div className="bg-white/90 backdrop-blur border-b border-[#E8F2F0] shrink-0">
         {uniqueSources.length > 1 && (
-          <div className="px-4 py-1.5 border-b border-[#F4F4F2] flex items-center gap-1.5 overflow-x-auto bg-[#FAFAF8]">
-            <span className="text-[11px] font-medium text-[#71717A] shrink-0 pr-1">
+          <div className="px-4 py-1.5 border-b border-[#F1F6F5] flex items-center gap-1.5 overflow-x-auto bg-[#F8FBFA]">
+            <span className="text-[11px] font-medium text-[#657E7C] shrink-0 pr-1">
               原图
             </span>
             <button
@@ -961,8 +969,8 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
               onClick={() => setSelectedSourceFilter('all')}
               className={`px-2 py-1 rounded-lg text-[11.5px] font-medium transition-colors shrink-0 cursor-pointer ${
                 selectedSourceFilter === 'all'
-                  ? 'bg-[#0F766E] text-white'
-                  : 'bg-white border border-[#E5E5E0] text-[#52524E] hover:text-[#18181B]'
+                  ? 'bg-[#078463] text-white'
+                  : 'bg-white border border-[#DFECEA] text-[#3F605C] hover:text-[#142B2B]'
               }`}
             >
               全部 ({uniqueSources.length})
@@ -982,8 +990,8 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                   title={src.name}
                   className={`px-2 py-1 rounded-lg text-[11.5px] font-medium transition-colors shrink-0 inline-flex items-center gap-1.5 max-w-[190px] cursor-pointer ${
                     active
-                      ? 'bg-[#0F766E] text-white'
-                      : 'bg-white border border-[#E5E5E0] text-[#52524E] hover:text-[#18181B]'
+                      ? 'bg-[#078463] text-white'
+                      : 'bg-white border border-[#DFECEA] text-[#3F605C] hover:text-[#142B2B]'
                   }`}
                 >
                   {src.dataUri && (
@@ -1008,7 +1016,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
         <div className="min-h-11 px-4 py-1.5 flex flex-wrap items-center justify-between gap-2.5">
           {/* Language Filter Pills */}
           <div className="flex items-center gap-1.5 overflow-x-auto">
-            <span className="text-[11px] font-medium text-[#71717A] shrink-0 pr-1">
+            <span className="text-[11px] font-medium text-[#657E7C] shrink-0 pr-1">
               语种
             </span>
             <button
@@ -1016,8 +1024,8 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
               onClick={() => setSelectedLangFilter('all')}
               className={`px-2.5 py-1 rounded-lg text-[12.5px] font-medium transition-colors shrink-0 cursor-pointer ${
                 selectedLangFilter === 'all'
-                  ? 'bg-[#18181B] text-white'
-                  : 'bg-[#F4F4F2] text-[#52524E] hover:text-[#18181B]'
+                  ? 'bg-[#078463] text-white shadow-[0_4px_12px_-7px_rgba(7,132,99,0.55)]'
+                  : 'bg-[#F1F6F5] text-[#3F605C] hover:text-[#078463] hover:bg-emerald-50'
               }`}
             >
               全部 (
@@ -1042,8 +1050,8 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                   onClick={() => setSelectedLangFilter(lang.code)}
                   className={`px-2.5 py-1 rounded-lg text-[12.5px] font-medium transition-colors shrink-0 cursor-pointer ${
                     active
-                      ? 'bg-[#18181B] text-white'
-                      : 'bg-[#F4F4F2] text-[#52524E] hover:text-[#18181B]'
+                      ? 'bg-[#078463] text-white shadow-[0_4px_12px_-7px_rgba(7,132,99,0.55)]'
+                      : 'bg-[#F1F6F5] text-[#3F605C] hover:text-[#078463] hover:bg-emerald-50'
                   }`}
                 >
                   {lang.name.replace('（简体）', '')} ({count})
@@ -1069,7 +1077,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
             {qcPendingCount > 0 && (
               <span
                 title="AI 质检正在后台并发完成，不影响当前看图与对比"
-                className="h-8 px-2.5 rounded-lg border border-teal-200 bg-teal-50/70 text-[#0F766E] text-[12px] font-medium flex items-center gap-1.5"
+                className="h-8 px-2.5 rounded-lg border border-emerald-200 bg-emerald-50/70 text-[#078463] text-[12px] font-medium flex items-center gap-1.5"
               >
                 <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
                 <span>后台质检中 ({qcPendingCount})</span>
@@ -1086,7 +1094,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                 aria-expanded={zipMenuOpen}
                 aria-haspopup="menu"
                 title="选择目录分类方式后打包下载"
-                className="h-8 px-3 rounded-lg bg-[#0F766E] hover:bg-[#0D655E] disabled:opacity-40 text-white text-[12.5px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
+                className="h-8 px-3 rounded-lg bg-[#078463] hover:bg-[#056F53] disabled:opacity-40 text-white text-[12.5px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
               >
                 {zipping ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1105,21 +1113,21 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                 <div
                   role="menu"
                   onClick={(e) => e.stopPropagation()}
-                  className="absolute right-0 top-full mt-1.5 w-64 rounded-xl bg-white border border-[#E2E2DC] shadow-xl p-1.5 z-40"
+                  className="absolute right-0 top-full mt-1.5 w-64 rounded-xl bg-white border border-[#DCEBE7] shadow-xl p-1.5 z-40"
                 >
-                  <div className="px-2 py-1 text-[10.5px] font-medium text-[#71717A]">
+                  <div className="px-2 py-1 text-[10.5px] font-medium text-[#657E7C]">
                     选择压缩包目录结构
                   </div>
                   <button
                     type="button"
                     role="menuitem"
                     onClick={() => handleDownloadAllZip('language')}
-                    className="w-full px-2.5 py-2 rounded-lg text-left transition-colors flex items-start gap-2 hover:bg-teal-50/80 text-[#18181B] hover:text-[#0F766E] cursor-pointer"
+                    className="w-full px-2.5 py-2 rounded-lg text-left transition-colors flex items-start gap-2 hover:bg-emerald-50/80 text-[#142B2B] hover:text-[#078463] cursor-pointer"
                   >
                     <Folder className="w-3.5 h-3.5 mt-0.5 shrink-0 opacity-80" />
                     <div className="min-w-0 flex-1">
                       <div className="text-[12.5px] font-semibold leading-tight">按语种分文件夹</div>
-                      <div className="text-[11px] text-[#71717A] font-mono mt-0.5 truncate">
+                      <div className="text-[11px] text-[#657E7C] font-mono mt-0.5 truncate">
                         zh-CN/ · ja/ · ko/
                       </div>
                     </div>
@@ -1128,12 +1136,12 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                     type="button"
                     role="menuitem"
                     onClick={() => handleDownloadAllZip('source')}
-                    className="w-full px-2.5 py-2 rounded-lg text-left transition-colors flex items-start gap-2 hover:bg-teal-50/80 text-[#18181B] hover:text-[#0F766E] cursor-pointer"
+                    className="w-full px-2.5 py-2 rounded-lg text-left transition-colors flex items-start gap-2 hover:bg-emerald-50/80 text-[#142B2B] hover:text-[#078463] cursor-pointer"
                   >
                     <Folder className="w-3.5 h-3.5 mt-0.5 shrink-0 opacity-80" />
                     <div className="min-w-0 flex-1">
                       <div className="text-[12.5px] font-semibold leading-tight">按原图分文件夹</div>
-                      <div className="text-[11px] text-[#71717A] font-mono mt-0.5 truncate">
+                      <div className="text-[11px] text-[#657E7C] font-mono mt-0.5 truncate">
                         1_图1/ · 2_图2/
                       </div>
                     </div>
@@ -1161,19 +1169,19 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                     <img
                       src={group.source.dataUri}
                       alt={group.source.name}
-                      className="w-6 h-6 rounded-md object-cover border border-[#E5E5E0] bg-white shrink-0"
+                      className="w-6 h-6 rounded-md object-cover border border-[#DFECEA] bg-white shrink-0"
                     />
                   )}
-                  <span className="text-[13px] font-semibold text-[#18181B] truncate">
+                  <span className="text-[13px] font-semibold text-[#142B2B] truncate">
                     {gIdx + 1}. {group.source.name}
                   </span>
                   {group.source.width && group.source.height ? (
-                    <span className="text-[11px] font-mono text-[#71717A] shrink-0">
+                    <span className="text-[11px] font-mono text-[#657E7C] shrink-0">
                       {group.source.width}×{group.source.height}
                     </span>
                   ) : null}
                 </div>
-                <span className="text-[11.5px] font-mono text-[#71717A] shrink-0">
+                <span className="text-[11.5px] font-mono text-[#657E7C] shrink-0">
                   {group.items.filter((i) => i.status === 'success').length}/{group.items.length} 张
                 </span>
               </div>
@@ -1192,20 +1200,20 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
       {/* Lightbox Modal with Zoomable Interactive Compare Slider */}
       {lightboxItem && lightboxItem.outputUrl && (
         <div
-          className="fixed inset-0 z-50 bg-[#18181B]/75 backdrop-blur-[2px] flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-[#142B2B]/75 backdrop-blur-[2px] flex items-center justify-center p-4"
           onClick={() => setLightboxItem(null)}
         >
           <div
-            className="studio-modal-enter bg-white rounded-2xl shadow-2xl w-[94vw] max-w-6xl h-[90vh] flex flex-col overflow-hidden border border-[#E2E2DC]"
+            className="studio-modal-enter bg-white rounded-2xl shadow-2xl w-[94vw] max-w-6xl h-[90vh] flex flex-col overflow-hidden border border-[#DCEBE7]"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="px-5 py-3 border-b border-[#EFEFEC] flex items-center justify-between shrink-0">
+            <div className="px-5 py-3 border-b border-[#E8F2F0] flex items-center justify-between shrink-0">
               <div className="flex items-center gap-2.5 min-w-0">
-                <span className="text-[13.5px] font-semibold text-[#18181B] shrink-0">
+                <span className="text-[13.5px] font-semibold text-[#142B2B] shrink-0">
                   {isManyToOne ? `${lightboxItem.sourceImageName} · ` : ''}
                   {lightboxItem.language.name} ({lightboxItem.language.nativeName})
                 </span>
-                <span className="text-[12px] font-mono tabular-nums text-[#71717A] truncate">
+                <span className="text-[12px] font-mono tabular-nums text-[#657E7C] truncate">
                   {lightboxItem.outputWidth && lightboxItem.outputHeight
                     ? `${lightboxItem.outputWidth}×${lightboxItem.outputHeight} · `
                     : ''}
@@ -1218,8 +1226,8 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                   onClick={() => setShowPromptPanel((v) => !v)}
                   className={`px-3 py-1.5 rounded-lg border text-[12px] font-medium inline-flex items-center gap-1.5 cursor-pointer ${
                     showPromptPanel
-                      ? 'border-[#0F766E] bg-teal-50 text-[#0F766E]'
-                      : 'border-[#E5E5E0] text-[#52524E] hover:bg-[#F4F4F2]'
+                      ? 'border-[#078463] bg-emerald-50 text-[#078463]'
+                      : 'border-[#DFECEA] text-[#3F605C] hover:bg-[#F1F6F5]'
                   }`}
                 >
                   <FileText className="w-3.5 h-3.5" />
@@ -1228,7 +1236,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                 <button
                   type="button"
                   onClick={() => handleDownloadSingleImage(lightboxItem)}
-                  className="px-3.5 py-1.5 rounded-lg text-[12px] font-medium inline-flex items-center gap-1.5 bg-[#18181B] hover:bg-[#27272A] text-white cursor-pointer"
+                  className="px-3.5 py-1.5 rounded-lg text-[12px] font-medium inline-flex items-center gap-1.5 bg-[#078463] hover:bg-[#056F53] text-white cursor-pointer shadow-[0_4px_12px_-7px_rgba(7,132,99,0.55)]"
                 >
                   <Download className="w-3.5 h-3.5" />
                   下载原图
@@ -1236,7 +1244,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                 <button
                   type="button"
                   onClick={() => setLightboxItem(null)}
-                  className="w-8 h-8 rounded-lg hover:bg-[#F4F4F2] flex items-center justify-center text-[#71717A] cursor-pointer"
+                  className="w-8 h-8 rounded-lg hover:bg-[#F1F6F5] flex items-center justify-center text-[#657E7C] cursor-pointer"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -1299,12 +1307,12 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
               </div>
 
               {showPromptPanel && (
-                <div className="w-full max-h-[45%] lg:max-h-none lg:h-full lg:w-[340px] lg:shrink-0 min-h-0 min-w-0 border-t lg:border-t-0 lg:border-l border-[#EFEFEC] p-4 overflow-y-auto overflow-x-hidden bg-white space-y-4">
+                <div className="w-full max-h-[45%] lg:max-h-none lg:h-full lg:w-[340px] lg:shrink-0 min-h-0 min-w-0 border-t lg:border-t-0 lg:border-l border-[#E8F2F0] p-4 overflow-y-auto overflow-x-hidden bg-white space-y-4">
                   <div className="min-w-0">
-                    <h4 className="text-[12.5px] font-semibold text-[#18181B] mb-1.5">
+                    <h4 className="text-[12.5px] font-semibold text-[#142B2B] mb-1.5">
                       模型提示词
                     </h4>
-                    <pre className="w-full max-w-full text-[11.5px] text-[#52524E] bg-[#FAFAF8] border border-[#EFEFEC] rounded-lg p-3 whitespace-pre-wrap break-words [overflow-wrap:anywhere] overflow-x-hidden leading-relaxed font-sans">
+                    <pre className="w-full max-w-full text-[11.5px] text-[#3F605C] bg-[#F8FBFA] border border-[#E8F2F0] rounded-lg p-3 whitespace-pre-wrap break-words [overflow-wrap:anywhere] overflow-x-hidden leading-relaxed font-sans">
                       {lightboxItem.prompt || '无记录'}
                     </pre>
                   </div>

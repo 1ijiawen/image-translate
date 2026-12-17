@@ -49,14 +49,6 @@ export interface LanguagePreset {
   updatedAt: number;
 }
 
-export interface FineTuningPreset {
-  id: string;
-  name: string;
-  customPrompt: string;
-  createdAt: number;
-  updatedAt: number;
-}
-
 export interface UploadedImage {
   id: string;
   name: string;

@@ -59,7 +59,7 @@ const ArkMark: React.FC = () => (
   <svg
     viewBox="0 0 20 20"
     fill="none"
-    className="w-4 h-4 shrink-0 text-[#0F766E]"
+    className="w-4 h-4 shrink-0 text-[#078463]"
     aria-hidden="true"
   >
     <path
@@ -558,14 +558,14 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-[#18181B]/40 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-5"
+      className="fixed inset-0 z-50 bg-[#142B2B]/40 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-5"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
       aria-labelledby="model-settings-title"
     >
       <div
-        className="studio-modal-enter bg-white rounded-2xl w-full max-w-[840px] max-h-[92vh] md:h-[min(648px,88vh)] flex flex-col md:flex-row overflow-hidden border border-[#E2E2DC]"
+        className="studio-modal-enter bg-white rounded-2xl w-full max-w-[840px] max-h-[92vh] md:h-[min(648px,88vh)] flex flex-col md:flex-row overflow-hidden border border-[#DCEBE7]"
         style={{
           boxShadow:
             '0 0 0 1px rgba(24,24,27,0.04), 0 18px 48px -12px rgba(24,24,27,0.22), 0 4px 14px -4px rgba(24,24,27,0.08)',
@@ -573,29 +573,29 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
         onClick={(e) => e.stopPropagation()}
       >
         {/* Left Studio Rail: Engine Info + Concurrency Controls */}
-        <aside className="w-full md:w-[224px] bg-[#F7F7F4] border-b md:border-b-0 md:border-r border-[#E8E8E3] flex flex-col shrink-0">
+        <aside className="w-full md:w-[224px] bg-[#F0FBF6] border-b md:border-b-0 md:border-r border-[#E6F0EE] flex flex-col shrink-0">
           <div className="px-4 pt-4 pb-3 flex items-center justify-between md:block">
             <h2
               id="model-settings-title"
-              className="text-[14.5px] font-semibold tracking-tight text-[#18181B]"
+              className="text-[14.5px] font-semibold tracking-tight text-[#142B2B]"
             >
               API 与模型配置
             </h2>
-            <p className="hidden md:block text-[11.5px] text-[#71717A] mt-0.5 leading-snug">
+            <p className="hidden md:block text-[11.5px] text-[#657E7C] mt-0.5 leading-snug">
               豆包 · 火山方舟图像重绘
             </p>
             <button
               type="button"
               onClick={onClose}
               aria-label="关闭弹窗"
-              className="md:hidden w-8 h-8 rounded-lg hover:bg-[#ECECE7] flex items-center justify-center text-[#71717A] cursor-pointer"
+              className="md:hidden w-8 h-8 rounded-lg hover:bg-[#E9F3F1] flex items-center justify-center text-[#657E7C] cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
 
           <div className="px-2.5 pb-3 md:pb-2">
-            <div className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl bg-white text-[#18181B] shadow-[0_1px_2px_rgba(24,24,27,0.06),0_0_0_1px_rgba(24,24,27,0.07)]">
+            <div className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl bg-white text-[#142B2B] shadow-[0_1px_2px_rgba(24,24,27,0.06),0_0_0_1px_rgba(24,24,27,0.07)]">
               <ArkMark />
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-1.5">
@@ -603,32 +603,32 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
                     {providerMeta.shortName}
                   </span>
                 </div>
-                <div className="hidden md:block text-[11px] text-[#71717A] truncate mt-0.5">
+                <div className="hidden md:block text-[11px] text-[#657E7C] truncate mt-0.5">
                   {providerMeta.engineHint}
                 </div>
               </div>
               <span
                 title={isConnected ? '已连接' : hasAnyKey ? '已填 Key，待验证' : '未配置'}
                 className={`w-2 h-2 rounded-full shrink-0 ${
-                  isConnected ? 'bg-[#0F766E]' : hasAnyKey ? 'bg-amber-500' : 'bg-[#D4D4CE]'
+                  isConnected ? 'bg-[#078463]' : hasAnyKey ? 'bg-amber-500' : 'bg-[#C4DBD5]'
                 }`}
               />
             </div>
           </div>
 
           {/* Bottom Global Concurrency Control */}
-          <div className="hidden md:flex flex-col gap-3 mt-auto px-4 py-4 border-t border-[#E8E8E3]">
+          <div className="hidden md:flex flex-col gap-3 mt-auto px-4 py-4 border-t border-[#E6F0EE]">
             <div>
               <div className="flex items-center justify-between mb-2">
-                <span className="text-[12px] font-medium text-[#52524E] flex items-center gap-1.5">
-                  <SlidersHorizontal className="w-3.5 h-3.5 text-[#71717A]" />
+                <span className="text-[12px] font-medium text-[#3F605C] flex items-center gap-1.5">
+                  <SlidersHorizontal className="w-3.5 h-3.5 text-[#657E7C]" />
                   并发请求数
                 </span>
-                <span className="text-[11px] font-mono text-[#71717A] tabular-nums">
+                <span className="text-[11px] font-mono text-[#657E7C] tabular-nums">
                   {concurrency} 路
                 </span>
               </div>
-              <div className="grid grid-cols-4 gap-1 p-1 rounded-lg bg-[#EBEBE6]">
+              <div className="grid grid-cols-4 gap-1 p-1 rounded-lg bg-[#E8F1EF]">
                 {[1, 2, 3, 4].map((n) => {
                   const active = concurrency === n;
                   return (
@@ -638,8 +638,8 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
                       onClick={() => setConcurrency(n)}
                       className={`py-1 rounded-md text-[12px] font-mono font-semibold tabular-nums transition-all cursor-pointer ${
                         active
-                          ? 'bg-white text-[#18181B] shadow-[0_1px_2px_rgba(24,24,27,0.08)]'
-                          : 'text-[#71717A] hover:text-[#18181B]'
+                          ? 'bg-white text-[#142B2B] shadow-[0_1px_2px_rgba(24,24,27,0.08)]'
+                          : 'text-[#657E7C] hover:text-[#142B2B]'
                       }`}
                     >
                       {n}
@@ -654,30 +654,30 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
         {/* Right Main Configuration Workspace */}
         <div className="flex-1 flex flex-col min-w-0 min-h-0 bg-white">
           {/* Header Bar */}
-          <header className="px-5 sm:px-6 h-[56px] border-b border-[#EFEFEC] flex items-center justify-between gap-3 shrink-0">
+          <header className="px-5 sm:px-6 h-[56px] border-b border-[#E8F2F0] flex items-center justify-between gap-3 shrink-0">
             <div className="flex items-center gap-2.5 min-w-0">
-              <h3 className="text-[15px] font-semibold text-[#18181B] truncate">
+              <h3 className="text-[15px] font-semibold text-[#142B2B] truncate">
                 {providerMeta.name}
               </h3>
 
               {/* Live Connection Status Pill */}
               {isFetching ? (
-                <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-[#F4F4F2] text-[#52524E] shrink-0">
-                  <Loader2 className="w-3 h-3 animate-spin text-[#0F766E]" />
+                <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-[#F1F6F5] text-[#3F605C] shrink-0">
+                  <Loader2 className="w-3 h-3 animate-spin text-[#078463]" />
                   连接中
                 </span>
               ) : isProbing ? (
-                <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-teal-50 text-[#0F766E] shrink-0">
+                <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 text-[#078463] shrink-0">
                   <Loader2 className="w-3 h-3 animate-spin" />
                   探测开通状态
                 </span>
               ) : isConnected ? (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-teal-50 text-[#0F766E] shrink-0">
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#0F766E]" />
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 text-[#078463] shrink-0">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#078463]" />
                   已连接
                 </span>
               ) : hasServerKey ? (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-teal-50 text-[#0F766E] shrink-0">
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 text-[#078463] shrink-0">
                   <Server className="w-3 h-3" />
                   .env 默认密钥
                 </span>
@@ -690,7 +690,7 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
                   href={providerMeta.keyManagementUrl}
                   target="_blank"
                   rel="noreferrer"
-                  className="hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11.5px] font-medium text-[#52524E] hover:text-[#0F766E] hover:bg-[#F4F4F2] transition-colors"
+                  className="hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11.5px] font-medium text-[#3F605C] hover:text-[#078463] hover:bg-[#F1F6F5] transition-colors"
                 >
                   获取 Key
                   <ExternalLink className="w-3 h-3" />
@@ -701,7 +701,7 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
                   href={providerMeta.activationUrl}
                   target="_blank"
                   rel="noreferrer"
-                  className="hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11.5px] font-medium text-[#52524E] hover:text-[#0F766E] hover:bg-[#F4F4F2] transition-colors"
+                  className="hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11.5px] font-medium text-[#3F605C] hover:text-[#078463] hover:bg-[#F1F6F5] transition-colors"
                 >
                   开通管理
                   <ExternalLink className="w-3 h-3" />
@@ -711,7 +711,7 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
                 type="button"
                 onClick={onClose}
                 aria-label="关闭弹窗"
-                className="hidden md:flex w-8 h-8 rounded-lg hover:bg-[#F4F4F2] items-center justify-center text-[#71717A] hover:text-[#18181B] transition-colors cursor-pointer"
+                className="hidden md:flex w-8 h-8 rounded-lg hover:bg-[#F1F6F5] items-center justify-center text-[#657E7C] hover:text-[#142B2B] transition-colors cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -726,17 +726,17 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
                 <div className="flex items-center gap-2 min-w-0">
                   <label
                     htmlFor="ark-api-key"
-                    className="text-[12.5px] font-semibold text-[#27272A] shrink-0"
+                    className="text-[12.5px] font-semibold text-[#1E4340] shrink-0"
                   >
                     API Key
                   </label>
-                  <span className="inline-flex items-center gap-1 text-[11px] text-[#71717A] truncate">
-                    <ShieldCheck className="w-3.5 h-3.5 text-[#0F766E] shrink-0" />
+                  <span className="inline-flex items-center gap-1 text-[11px] text-[#657E7C] truncate">
+                    <ShieldCheck className="w-3.5 h-3.5 text-[#078463] shrink-0" />
                     <span>仅存于本地浏览器</span>
                   </span>
                 </div>
                 {hasServerKey && !draft.apiKey.trim() && (
-                  <span className="text-[11.5px] text-[#0F766E] font-medium shrink-0">
+                  <span className="text-[11.5px] text-[#078463] font-medium shrink-0">
                     使用服务端 .env 密钥
                   </span>
                 )}
@@ -785,7 +785,7 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
                     }
                     className={`w-full h-10 pl-3.5 ${
                       draft.apiKey ? 'pr-16' : 'pr-10'
-                    } text-[13px] bg-[#F7F7F4] border border-[#E5E5E0] rounded-xl text-[#18181B] placeholder:text-[#A1A1AA] focus:outline-none focus:bg-white focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/10 font-mono transition-colors`}
+                    } text-[13px] bg-[#F0FBF6] border border-[#DFECEA] rounded-xl text-[#142B2B] placeholder:text-[#8DA7A4] focus:outline-none focus:bg-white focus:border-[#078463] focus:ring-2 focus:ring-[#078463]/10 font-mono transition-colors`}
                   />
                   <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-0.5">
                     {draft.apiKey && (
@@ -805,7 +805,7 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
                         }}
                         title="清除 Key"
                         aria-label="清除 Key"
-                        className="w-6 h-6 rounded-md flex items-center justify-center text-[#A1A1AA] hover:text-rose-600 hover:bg-rose-50/80 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 transition-all cursor-pointer"
+                        className="w-6 h-6 rounded-md flex items-center justify-center text-[#8DA7A4] hover:text-rose-600 hover:bg-rose-50/80 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 transition-all cursor-pointer"
                       >
                         <X className="w-3.5 h-3.5" />
                       </button>
@@ -814,7 +814,7 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
                       type="button"
                       onClick={() => setShowKey((v) => !v)}
                       aria-label={showKey ? '隐藏密钥' : '显示密钥'}
-                      className="w-7 h-7 rounded-md flex items-center justify-center text-[#71717A] hover:text-[#18181B] hover:bg-[#ECECE7] transition-colors cursor-pointer"
+                      className="w-7 h-7 rounded-md flex items-center justify-center text-[#657E7C] hover:text-[#142B2B] hover:bg-[#E9F3F1] transition-colors cursor-pointer"
                     >
                       {showKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                     </button>
@@ -825,7 +825,7 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
                   type="button"
                   disabled={isFetching || isProbing || !hasAnyKey}
                   onClick={() => connectAndFetchModels(draft, true)}
-                  className="h-10 px-4 rounded-xl bg-[#0F766E] hover:bg-[#0D655E] active:scale-[0.98] text-white text-[13px] font-medium inline-flex items-center justify-center gap-1.5 shrink-0 transition-all cursor-pointer disabled:bg-[#E8E8E3] disabled:text-[#71717A] disabled:cursor-not-allowed"
+                  className="h-10 px-4 rounded-xl bg-[#078463] hover:bg-[#056F53] active:scale-[0.98] text-white text-[13px] font-medium inline-flex items-center justify-center gap-1.5 shrink-0 transition-all cursor-pointer disabled:bg-[#E6F0EE] disabled:text-[#657E7C] disabled:cursor-not-allowed"
                 >
                   {isFetching || isProbing ? (
                     <Loader2 className="w-4 h-4 animate-spin" />
@@ -849,10 +849,10 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
               {/* Compact Read-Only Endpoint Tag */}
               <div
                 title={resolvedBaseUrl}
-                className="inline-flex items-center gap-1.5 max-w-full px-2.5 py-1 rounded-md bg-[#F7F7F4] border border-[#EAEAE5] text-[11.5px] text-[#71717A]"
+                className="inline-flex items-center gap-1.5 max-w-full px-2.5 py-1 rounded-md bg-[#F0FBF6] border border-[#E2EFEC] text-[11.5px] text-[#657E7C]"
               >
                 <span className="shrink-0">接入点：</span>
-                <span className="font-mono text-[#52524E] truncate">{displayBaseUrl}</span>
+                <span className="font-mono text-[#3F605C] truncate">{displayBaseUrl}</span>
               </div>
 
               {/* Connection Error / Feedback Banner */}
@@ -868,8 +868,8 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
 
             {/* Zone 2: Image & Vision Models */}
             <section className="space-y-3.5 pt-1">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EFEFEC] pb-2.5">
-                <div className="inline-flex items-center p-0.5 rounded-lg bg-[#F4F4F2]">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E8F2F0] pb-2.5">
+                <div className="inline-flex items-center p-0.5 rounded-lg bg-[#F1F6F5]">
                   <button
                     type="button"
                     onClick={() => {
@@ -878,14 +878,14 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
                     }}
                     className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[12.5px] font-semibold transition-all cursor-pointer ${
                       modelTab === 'image'
-                        ? 'bg-white text-[#18181B] shadow-[0_1px_2px_rgba(24,24,27,0.06)]'
-                        : 'text-[#71717A] hover:text-[#18181B]'
+                        ? 'bg-white text-[#142B2B] shadow-[0_1px_2px_rgba(24,24,27,0.06)]'
+                        : 'text-[#657E7C] hover:text-[#142B2B]'
                     }`}
                   >
-                    <Sparkles className="w-3.5 h-3.5 text-[#0F766E]" />
+                    <Sparkles className="w-3.5 h-3.5 text-[#078463]" />
                     <span>图像重绘</span>
                     {liveImageModels.length > 0 && (
-                      <span className="text-[10.5px] font-mono font-medium px-1.5 py-0.2 rounded bg-[#F4F4F2] text-[#71717A] tabular-nums">
+                      <span className="text-[10.5px] font-mono font-medium px-1.5 py-0.2 rounded bg-[#F1F6F5] text-[#657E7C] tabular-nums">
                         {liveImageModels.length}
                       </span>
                     )}
@@ -898,13 +898,13 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
                     }}
                     className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[12.5px] font-semibold transition-all cursor-pointer ${
                       modelTab === 'vision'
-                        ? 'bg-white text-[#18181B] shadow-[0_1px_2px_rgba(24,24,27,0.06)]'
-                        : 'text-[#71717A] hover:text-[#18181B]'
+                        ? 'bg-white text-[#142B2B] shadow-[0_1px_2px_rgba(24,24,27,0.06)]'
+                        : 'text-[#657E7C] hover:text-[#142B2B]'
                     }`}
                   >
                     <span>视觉分析模型</span>
                     {liveVisionModels.length > 0 && (
-                      <span className="text-[10.5px] font-mono font-medium px-1.5 py-0.2 rounded bg-[#F4F4F2] text-[#71717A] tabular-nums">
+                      <span className="text-[10.5px] font-mono font-medium px-1.5 py-0.2 rounded bg-[#F1F6F5] text-[#657E7C] tabular-nums">
                         {liveVisionModels.length}
                       </span>
                     )}
@@ -917,10 +917,10 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
                     type="button"
                     disabled={isFetching || isProbing}
                     onClick={() => runBatchProbe(draft, activeRemoteModels, true)}
-                    className="h-7 px-2.5 rounded-lg border border-[#E5E5E0] bg-white hover:bg-[#F7F7F4] hover:border-[#CFCFC8] text-[11.5px] font-medium text-[#3F3F46] inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed"
+                    className="h-7 px-2.5 rounded-lg border border-[#DFECEA] bg-white hover:bg-[#F0FBF6] hover:border-[#B7D2CC] text-[11.5px] font-medium text-[#355551] inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed"
                   >
                     {isProbing && (
-                      <Loader2 className="w-3 h-3 animate-spin text-[#0F766E]" />
+                      <Loader2 className="w-3 h-3 animate-spin text-[#078463]" />
                     )}
                     <span>{isProbing ? '检测中...' : '一键检测'}</span>
                   </button>
@@ -987,42 +987,42 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
                   )}
 
                 {isFetching ? (
-                  <div className="py-10 rounded-xl bg-[#FAFAF8] border border-[#EFEFEC] flex flex-col items-center justify-center gap-2 text-[#71717A]">
-                    <Loader2 className="w-5 h-5 animate-spin text-[#0F766E]" />
+                  <div className="py-10 rounded-xl bg-[#F8FBFA] border border-[#E8F2F0] flex flex-col items-center justify-center gap-2 text-[#657E7C]">
+                    <Loader2 className="w-5 h-5 animate-spin text-[#078463]" />
                     <span className="text-[12.5px]">正在验证密钥并获取模型目录...</span>
                   </div>
                 ) : !hasAnyKey || !activeRemoteModels ? (
-                  <div className="p-5 rounded-xl bg-[#FAFAF8] border border-[#E8E8E3]">
+                  <div className="p-5 rounded-xl bg-[#F8FBFA] border border-[#E6F0EE]">
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-[12px]">
                       <div className="flex items-start gap-2.5">
-                        <span className="w-5 h-5 rounded-full bg-[#E8E8E3] text-[#52524E] text-[11px] font-mono flex items-center justify-center shrink-0 mt-0.5">
+                        <span className="w-5 h-5 rounded-full bg-[#E6F0EE] text-[#3F605C] text-[11px] font-mono flex items-center justify-center shrink-0 mt-0.5">
                           1
                         </span>
                         <div>
-                          <div className="font-semibold text-[#18181B]">填入 API Key</div>
-                          <div className="text-[#71717A] text-[11.5px] mt-0.5">
+                          <div className="font-semibold text-[#142B2B]">填入 API Key</div>
+                          <div className="text-[#657E7C] text-[11.5px] mt-0.5">
                             火山方舟按量平台密钥
                           </div>
                         </div>
                       </div>
                       <div className="flex items-start gap-2.5">
-                        <span className="w-5 h-5 rounded-full bg-[#E8E8E3] text-[#52524E] text-[11px] font-mono flex items-center justify-center shrink-0 mt-0.5">
+                        <span className="w-5 h-5 rounded-full bg-[#E6F0EE] text-[#3F605C] text-[11px] font-mono flex items-center justify-center shrink-0 mt-0.5">
                           2
                         </span>
                         <div>
-                          <div className="font-semibold text-[#18181B]">实时拉取模型</div>
-                          <div className="text-[#71717A] text-[11.5px] mt-0.5">
+                          <div className="font-semibold text-[#142B2B]">实时拉取模型</div>
+                          <div className="text-[#657E7C] text-[11.5px] mt-0.5">
                             后台零成本探测开通状态
                           </div>
                         </div>
                       </div>
                       <div className="flex items-start gap-2.5">
-                        <span className="w-5 h-5 rounded-full bg-[#E8E8E3] text-[#52524E] text-[11px] font-mono flex items-center justify-center shrink-0 mt-0.5">
+                        <span className="w-5 h-5 rounded-full bg-[#E6F0EE] text-[#3F605C] text-[11px] font-mono flex items-center justify-center shrink-0 mt-0.5">
                           3
                         </span>
                         <div>
-                          <div className="font-semibold text-[#18181B]">保存即用</div>
-                          <div className="text-[#71717A] text-[11.5px] mt-0.5">
+                          <div className="font-semibold text-[#142B2B]">保存即用</div>
+                          <div className="text-[#657E7C] text-[11.5px] mt-0.5">
                             自动适配分辨率档位
                           </div>
                         </div>
@@ -1030,7 +1030,7 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
                     </div>
                   </div>
                 ) : !activeRemoteModels.ok ? (
-                  <div className="p-4 rounded-xl bg-[#FAFAF8] border border-[#E5E5E0] text-[12.5px] text-[#52524E]">
+                  <div className="p-4 rounded-xl bg-[#F8FBFA] border border-[#DFECEA] text-[12.5px] text-[#3F605C]">
                     拉取失败，请检查上方 API Key 与网关地址后重试。
                   </div>
                 ) : activeTabModels.length === 0 ? (
@@ -1051,24 +1051,24 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
                     {/* Search & Availability Filter Bar */}
                     <div className="flex flex-wrap items-center gap-2">
                       <div className="relative flex-1 min-w-[180px]">
-                        <Search className="w-3.5 h-3.5 text-[#A1A1AA] absolute left-3 top-1/2 -translate-y-1/2" />
+                        <Search className="w-3.5 h-3.5 text-[#8DA7A4] absolute left-3 top-1/2 -translate-y-1/2" />
                         <input
                           type="text"
                           value={modelSearch}
                           onChange={(e) => setModelSearch(e.target.value)}
                           placeholder="筛选模型 ID..."
-                          className="w-full h-8.5 pl-8 pr-3 text-[12.5px] bg-[#F7F7F4] border border-[#E5E5E0] rounded-lg focus:outline-none focus:bg-white focus:border-[#0F766E]"
+                          className="w-full h-8.5 pl-8 pr-3 text-[12.5px] bg-[#F0FBF6] border border-[#DFECEA] rounded-lg focus:outline-none focus:bg-white focus:border-[#078463]"
                         />
                       </div>
 
-                      <div className="inline-flex items-center p-0.5 rounded-lg bg-[#F4F4F2] text-[11.5px] font-medium">
+                      <div className="inline-flex items-center p-0.5 rounded-lg bg-[#F1F6F5] text-[11.5px] font-medium">
                         <button
                           type="button"
                           onClick={() => setAvailabilityFilter('all')}
                           className={`px-2.5 py-1 rounded-md transition-colors cursor-pointer tabular-nums ${
                             availabilityFilter === 'all'
-                              ? 'bg-white text-[#18181B] shadow-[0_1px_2px_rgba(24,24,27,0.06)]'
-                              : 'text-[#71717A] hover:text-[#18181B]'
+                              ? 'bg-white text-[#142B2B] shadow-[0_1px_2px_rgba(24,24,27,0.06)]'
+                              : 'text-[#657E7C] hover:text-[#142B2B]'
                           }`}
                         >
                           全部 {activeTabModels.length}
@@ -1078,8 +1078,8 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
                           onClick={() => setAvailabilityFilter('available')}
                           className={`px-2.5 py-1 rounded-md transition-colors cursor-pointer tabular-nums ${
                             availabilityFilter === 'available'
-                              ? 'bg-white text-[#0F766E] shadow-[0_1px_2px_rgba(24,24,27,0.06)]'
-                              : 'text-[#71717A] hover:text-[#18181B]'
+                              ? 'bg-white text-[#078463] shadow-[0_1px_2px_rgba(24,24,27,0.06)]'
+                              : 'text-[#657E7C] hover:text-[#142B2B]'
                           }`}
                         >
                           已开通 {isProbing ? '…' : availableTabCount}
@@ -1089,7 +1089,7 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
 
                     {/* Scannable Model Rows */}
                     {filteredTabModels.length === 0 ? (
-                      <div className="py-8 text-center text-[12.5px] text-[#71717A] rounded-xl bg-[#FAFAF8] border border-[#EFEFEC]">
+                      <div className="py-8 text-center text-[12.5px] text-[#657E7C] rounded-xl bg-[#F8FBFA] border border-[#E8F2F0]">
                         {availabilityFilter === 'available' && availableTabCount === 0
                           ? isProbing
                             ? '正在探测各模型开通状态...'
@@ -1118,12 +1118,12 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
                           const activeSummary = imageInsight?.summary || visionInsight?.summary;
                           const badgeToneClass =
                             activeTone === 'teal'
-                              ? 'bg-teal-50 text-[#0F766E] border-[#CBE3DF]'
+                              ? 'bg-emerald-50 text-[#078463] border-[#A9E7D0]'
                               : activeTone === 'indigo'
                                 ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
                                 : activeTone === 'amber'
                                   ? 'bg-amber-50 text-amber-800 border-amber-200'
-                                  : 'bg-[#F4F4F2] text-[#52524E] border-[#E5E5E0]';
+                                  : 'bg-[#F1F6F5] text-[#3F605C] border-[#DFECEA]';
 
                           const selectThisModel = () => {
                             if (modelTab === 'vision') {
@@ -1159,10 +1159,10 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
                                 selected
                                   ? isBlocked
                                     ? 'border-rose-300 bg-rose-50/40'
-                                    : 'border-[#0F766E] bg-teal-50/45 shadow-[0_0_0_1px_rgba(15,118,110,0.2)]'
+                                    : 'border-[#078463] bg-emerald-50/45 shadow-[0_0_0_1px_rgba(15,118,110,0.2)]'
                                   : isBlocked
-                                    ? 'border-dashed border-[#E2E2DC] bg-[#FAFAF8] opacity-70 hover:opacity-100 hover:border-[#CFCFC8]'
-                                    : 'border-[#E8E8E3] bg-white hover:border-[#B8B8B0]'
+                                    ? 'border-dashed border-[#DCEBE7] bg-[#F8FBFA] opacity-70 hover:opacity-100 hover:border-[#B7D2CC]'
+                                    : 'border-[#E6F0EE] bg-white hover:border-[#9BB7B0]'
                               }`}
                             >
                               <div className="flex items-center gap-3 min-w-0 flex-1">
@@ -1172,8 +1172,8 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
                                     selected
                                       ? isBlocked
                                         ? 'border-rose-500 bg-rose-500 text-white'
-                                        : 'border-[#0F766E] bg-[#0F766E] text-white'
-                                      : 'border-[#CFCFC8] group-hover:border-[#71717A]'
+                                        : 'border-[#078463] bg-[#078463] text-white'
+                                      : 'border-[#B7D2CC] group-hover:border-[#657E7C]'
                                   }`}
                                 >
                                   {selected && <Check className="w-2.5 h-2.5 stroke-[3]" />}
@@ -1183,7 +1183,7 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
                                   <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
                                     <span
                                       className={`text-[12.5px] font-mono font-semibold truncate ${
-                                        isBlocked ? 'text-[#52524E]' : 'text-[#18181B]'
+                                        isBlocked ? 'text-[#3F605C]' : 'text-[#142B2B]'
                                       }`}
                                     >
                                       {m.id}
@@ -1203,13 +1203,13 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
                                           m.supportedResolutions.map((tier) => (
                                             <span
                                               key={tier}
-                                              className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#F4F4F2] text-[#52524E]"
+                                              className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#F1F6F5] text-[#3F605C]"
                                             >
                                               {tier}
                                             </span>
                                           ))}
                                         {imageInsight && (
-                                          <span className="text-[10.5px] font-mono text-[#71717A]">
+                                          <span className="text-[10.5px] font-mono text-[#657E7C]">
                                             · {imageInsight.priceLabel}
                                             {imageInsight.ipmLabel
                                               ? ` · ${imageInsight.ipmLabel}`
@@ -1221,11 +1221,11 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
                                       visionInsight && (
                                         <>
                                           {visionInsight.contextLabel && (
-                                            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#F4F4F2] text-[#52524E]">
+                                            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#F1F6F5] text-[#3F605C]">
                                               {visionInsight.contextLabel}
                                             </span>
                                           )}
-                                          <span className="text-[10.5px] font-mono text-[#71717A]">
+                                          <span className="text-[10.5px] font-mono text-[#657E7C]">
                                             {visionInsight.contextLabel ? '· ' : ''}
                                             {visionInsight.priceLabel}
                                           </span>
@@ -1239,12 +1239,12 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
                               {/* Right Live Status */}
                               <div className="flex items-center gap-1.5 shrink-0">
                                 {isRowProbing ? (
-                                  <span className="inline-flex items-center gap-1 text-[11px] text-[#71717A] px-2 py-0.5 rounded-md bg-[#F4F4F2]">
-                                    <Loader2 className="w-3 h-3 animate-spin text-[#0F766E]" />
+                                  <span className="inline-flex items-center gap-1 text-[11px] text-[#657E7C] px-2 py-0.5 rounded-md bg-[#F1F6F5]">
+                                    <Loader2 className="w-3 h-3 animate-spin text-[#078463]" />
                                     探测中
                                   </span>
                                 ) : av === 'available' ? (
-                                  <span className="text-[11px] px-2 py-0.5 rounded-md bg-teal-50 text-[#0F766E] font-medium">
+                                  <span className="text-[11px] px-2 py-0.5 rounded-md bg-emerald-50 text-[#078463] font-medium">
                                     已开通
                                   </span>
                                 ) : av === 'not_open' ? (
@@ -1262,7 +1262,7 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
                                       e.stopPropagation();
                                       probeSingleModel(m.id, modelTab);
                                     }}
-                                    className="text-[11px] px-2 py-0.5 rounded-md border border-[#E5E5E0] bg-white text-[#52524E] hover:text-[#18181B] hover:border-[#A1A1AA] cursor-pointer"
+                                    className="text-[11px] px-2 py-0.5 rounded-md border border-[#DFECEA] bg-white text-[#3F605C] hover:text-[#142B2B] hover:border-[#8DA7A4] cursor-pointer"
                                   >
                                     检测
                                   </button>
@@ -1278,9 +1278,9 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
               </div>
 
               {/* Mobile-only Concurrency Bar */}
-              <div className="md:hidden pt-3 border-t border-[#EFEFEC] flex items-center justify-between gap-2">
-                <span className="text-[12px] font-semibold text-[#52524E]">并发请求数</span>
-                <div className="grid grid-cols-4 gap-1 p-1 rounded-lg bg-[#F4F4F2]">
+              <div className="md:hidden pt-3 border-t border-[#E8F2F0] flex items-center justify-between gap-2">
+                <span className="text-[12px] font-semibold text-[#3F605C]">并发请求数</span>
+                <div className="grid grid-cols-4 gap-1 p-1 rounded-lg bg-[#F1F6F5]">
                   {[1, 2, 3, 4].map((n) => (
                     <button
                       key={n}
@@ -1288,8 +1288,8 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
                       onClick={() => setConcurrency(n)}
                       className={`px-2.5 py-1 rounded-md text-[12px] font-mono font-semibold tabular-nums cursor-pointer ${
                         concurrency === n
-                          ? 'bg-white text-[#18181B] shadow-2xs'
-                          : 'text-[#71717A]'
+                          ? 'bg-white text-[#142B2B] shadow-2xs'
+                          : 'text-[#657E7C]'
                       }`}
                     >
                       {n}
@@ -1301,7 +1301,7 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
           </div>
 
           {/* Sticky Bottom Pipeline Readiness Bar & Actions */}
-          <footer className="px-5 sm:px-6 py-3.5 border-t border-[#EFEFEC] bg-[#FAFAF8] flex flex-wrap items-center justify-between gap-3 shrink-0">
+          <footer className="px-5 sm:px-6 py-3.5 border-t border-[#E8F2F0] bg-[#F8FBFA] flex flex-wrap items-center justify-between gap-3 shrink-0">
             {/* Live Pipeline Summary */}
             <div className="flex items-center gap-2 min-w-0 flex-1 text-[12px]">
               <span
@@ -1310,25 +1310,25 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
                     ? 'bg-amber-500'
                     : isSelectedBlocked
                       ? 'bg-rose-500'
-                      : 'bg-[#0F766E]'
+                      : 'bg-[#078463]'
                 }`}
               />
               <div className="min-w-0 flex items-center gap-1.5 flex-wrap">
                 <span
                   title={hasAnyKey && effectiveImageModel ? effectiveImageModel : undefined}
-                  className="font-mono font-semibold text-[#18181B] truncate max-w-[260px]"
+                  className="font-mono font-semibold text-[#142B2B] truncate max-w-[260px]"
                 >
                   {hasAnyKey && effectiveImageModel ? effectiveImageModel : '未选择图像模型'}
                 </span>
                 {hasAnyKey && effectiveImageModel && effectiveResolutions.length > 0 && (
-                  <span className="hidden sm:inline text-[11px] font-mono text-[#71717A]">
+                  <span className="hidden sm:inline text-[11px] font-mono text-[#657E7C]">
                     ({effectiveResolutions.join('/')})
                   </span>
                 )}
                 {hasAnyKey && effectiveVisionModel && (
                   <span
                     title={`视觉分析模型：${effectiveVisionModel}`}
-                    className="hidden sm:inline-flex items-center gap-1 text-[10.5px] font-mono px-1.5 py-0.5 rounded bg-[#EFEFEC] text-[#52524E] truncate max-w-[260px]"
+                    className="hidden sm:inline-flex items-center gap-1 text-[10.5px] font-mono px-1.5 py-0.5 rounded bg-[#E8F2F0] text-[#3F605C] truncate max-w-[260px]"
                   >
                     VLM: {effectiveVisionModel}
                   </span>
@@ -1340,7 +1340,7 @@ export const ModelSettingsModal: React.FC<ModelSettingsModalProps> = ({
               <button
                 type="button"
                 onClick={onClose}
-                className="h-9 px-3.5 rounded-lg border border-[#E5E5E0] bg-white hover:bg-[#F4F4F2] text-[#3F3F46] text-[13px] font-medium transition-colors cursor-pointer"
+                className="h-9 px-3.5 rounded-lg border border-[#DFECEA] bg-white hover:bg-[#F1F6F5] text-[#355551] text-[13px] font-medium transition-colors cursor-pointer"
               >
                 取消
               </button>

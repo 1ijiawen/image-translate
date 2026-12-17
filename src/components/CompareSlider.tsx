@@ -208,7 +208,7 @@ export const CompareSlider: React.FC<CompareSliderProps> = ({
               <div className="w-0.5 h-full bg-white shadow-[0_0_8px_rgba(0,0,0,0.5)]" />
               <div
                 style={{ transform: `scale(${1 / zoom})` }}
-                className="absolute w-8 h-8 rounded-full bg-white shadow-md border border-[#E5E5E0] flex items-center justify-center text-[#18181B]"
+                className="absolute w-8 h-8 rounded-full bg-white shadow-md border border-[#DFECEA] flex items-center justify-center text-[#142B2B]"
               >
                 <MoveHorizontal className="w-4 h-4" />
               </div>
@@ -218,12 +218,12 @@ export const CompareSlider: React.FC<CompareSliderProps> = ({
 
         {/* Corner Labels */}
         {viewMode !== 'translated' && (
-          <div className="pointer-events-none absolute top-3 left-3 px-2 py-0.5 rounded bg-[#18181B]/75 text-white text-[11px] font-medium z-10">
+          <div className="pointer-events-none absolute top-3 left-3 px-2 py-0.5 rounded bg-[#142B2B]/75 text-white text-[11px] font-medium z-10">
             {originalLabel}
           </div>
         )}
         {viewMode !== 'original' && (
-          <div className="pointer-events-none absolute top-3 right-3 px-2 py-0.5 rounded bg-[#0F766E]/90 text-white text-[11px] font-medium z-10">
+          <div className="pointer-events-none absolute top-3 right-3 px-2 py-0.5 rounded bg-[#078463]/90 text-white text-[11px] font-medium z-10">
             {translatedLabel}
           </div>
         )}
@@ -233,10 +233,10 @@ export const CompareSlider: React.FC<CompareSliderProps> = ({
       <div
         onPointerDown={(e) => e.stopPropagation()}
         onDoubleClick={(e) => e.stopPropagation()}
-        className="shrink-0 border-t border-[#E5E5E0] bg-white px-3 py-2 flex flex-wrap items-center justify-center gap-2 text-[12px]"
+        className="shrink-0 border-t border-[#DFECEA] bg-white px-3 py-2 flex flex-wrap items-center justify-center gap-2 text-[12px]"
       >
         {/* Mode Switch */}
-        <div className="inline-flex items-center p-0.5 rounded-lg bg-[#F4F4F2]">
+        <div className="inline-flex items-center p-0.5 rounded-lg bg-[#F1F6F5]">
           {(
             [
               { id: 'split' as const, label: '对比' },
@@ -250,8 +250,8 @@ export const CompareSlider: React.FC<CompareSliderProps> = ({
               onClick={() => setViewMode(m.id)}
               className={`px-2.5 py-0.5 rounded-md font-medium transition-colors cursor-pointer ${
                 viewMode === m.id
-                  ? 'bg-white text-[#18181B] shadow-2xs'
-                  : 'text-[#71717A] hover:text-[#18181B]'
+                  ? 'bg-white text-[#142B2B] shadow-2xs'
+                  : 'text-[#657E7C] hover:text-[#142B2B]'
               }`}
             >
               {m.label}
@@ -259,7 +259,7 @@ export const CompareSlider: React.FC<CompareSliderProps> = ({
           ))}
         </div>
 
-        <div className="w-px h-4 bg-[#E5E5E0]" />
+        <div className="w-px h-4 bg-[#DFECEA]" />
 
         {/* Zoom Controls */}
         <div className="flex items-center gap-1">
@@ -268,7 +268,7 @@ export const CompareSlider: React.FC<CompareSliderProps> = ({
             disabled={zoom <= MIN_ZOOM}
             onClick={() => applyZoom(zoom - 0.5)}
             title="缩小"
-            className="w-6 h-6 rounded-md hover:bg-[#F4F4F2] disabled:opacity-35 flex items-center justify-center text-[#27272A] cursor-pointer"
+            className="w-6 h-6 rounded-md hover:bg-[#F1F6F5] disabled:opacity-35 flex items-center justify-center text-[#1E4340] cursor-pointer"
           >
             <ZoomOut className="w-3.5 h-3.5" />
           </button>
@@ -276,7 +276,7 @@ export const CompareSlider: React.FC<CompareSliderProps> = ({
             type="button"
             onClick={() => applyZoom(zoom === 1 ? 2 : 1)}
             title="点击切换 100% / 200%"
-            className="min-w-[46px] px-1.5 py-0.5 rounded-md hover:bg-[#F4F4F2] font-mono text-[11.5px] font-semibold text-[#18181B] text-center cursor-pointer"
+            className="min-w-[46px] px-1.5 py-0.5 rounded-md hover:bg-[#F1F6F5] font-mono text-[11.5px] font-semibold text-[#142B2B] text-center cursor-pointer"
           >
             {Math.round(zoom * 100)}%
           </button>
@@ -285,7 +285,7 @@ export const CompareSlider: React.FC<CompareSliderProps> = ({
             disabled={zoom >= MAX_ZOOM}
             onClick={() => applyZoom(zoom + 0.5)}
             title="放大"
-            className="w-6 h-6 rounded-md hover:bg-[#F4F4F2] disabled:opacity-35 flex items-center justify-center text-[#27272A] cursor-pointer"
+            className="w-6 h-6 rounded-md hover:bg-[#F1F6F5] disabled:opacity-35 flex items-center justify-center text-[#1E4340] cursor-pointer"
           >
             <ZoomIn className="w-3.5 h-3.5" />
           </button>
@@ -294,14 +294,14 @@ export const CompareSlider: React.FC<CompareSliderProps> = ({
               type="button"
               onClick={() => applyZoom(1)}
               title="重置缩放"
-              className="w-6 h-6 rounded-md hover:bg-[#F4F4F2] flex items-center justify-center text-[#71717A] hover:text-[#18181B] cursor-pointer"
+              className="w-6 h-6 rounded-md hover:bg-[#F1F6F5] flex items-center justify-center text-[#657E7C] hover:text-[#142B2B] cursor-pointer"
             >
               <RotateCcw className="w-3 h-3" />
             </button>
           )}
         </div>
 
-        <span className="hidden md:inline text-[11px] text-[#A1A1AA] pl-2 border-l border-[#EFEFEC]">
+        <span className="hidden md:inline text-[11px] text-[#8DA7A4] pl-2 border-l border-[#E8F2F0]">
           滚轮缩放 · 放大后可拖拽平移
         </span>
       </div>

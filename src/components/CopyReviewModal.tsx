@@ -32,11 +32,11 @@ interface CopyReviewModalProps {
 }
 
 const ROLE_LABELS: Record<ExtractedTextRole, { label: string; cls: string }> = {
-  headline: { label: '主标题', cls: 'bg-teal-50 text-[#0F766E] border-[#CBE3DF]' },
+  headline: { label: '主标题', cls: 'bg-emerald-50 text-[#078463] border-[#A9E7D0]' },
   subtitle: { label: '副标题', cls: 'bg-indigo-50 text-indigo-700 border-indigo-200' },
   callout: { label: '气泡', cls: 'bg-amber-50 text-amber-800 border-amber-200' },
-  ui: { label: '界面', cls: 'bg-[#F4F4F2] text-[#52524E] border-[#E5E5E0]' },
-  other: { label: '其他', cls: 'bg-[#F4F4F2] text-[#71717A] border-[#E5E5E0]' },
+  ui: { label: '界面', cls: 'bg-[#F1F6F5] text-[#3F605C] border-[#DFECEA]' },
+  other: { label: '其他', cls: 'bg-[#F1F6F5] text-[#657E7C] border-[#DFECEA]' },
 };
 
 export const CopyReviewModal: React.FC<CopyReviewModalProps> = ({
@@ -162,14 +162,14 @@ export const CopyReviewModal: React.FC<CopyReviewModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-[#18181B]/45 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-5"
+      className="fixed inset-0 z-50 bg-[#142B2B]/45 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-5"
       onClick={handleCancel}
       role="dialog"
       aria-modal="true"
       aria-labelledby="copy-review-title"
     >
       <div
-        className="studio-modal-enter bg-white rounded-2xl w-full max-w-[880px] max-h-[90vh] flex flex-col overflow-hidden border border-[#E2E2DC]"
+        className="studio-modal-enter bg-white rounded-2xl w-full max-w-[880px] max-h-[90vh] flex flex-col overflow-hidden border border-[#DCEBE7]"
         style={{
           boxShadow:
             '0 0 0 1px rgba(24,24,27,0.04), 0 18px 48px -12px rgba(24,24,27,0.22), 0 4px 14px -4px rgba(24,24,27,0.08)',
@@ -177,16 +177,16 @@ export const CopyReviewModal: React.FC<CopyReviewModalProps> = ({
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <header className="px-5 py-3.5 border-b border-[#EFEFEC] flex items-center justify-between gap-3 shrink-0">
+        <header className="px-5 py-3.5 border-b border-[#E8F2F0] flex items-center justify-between gap-3 shrink-0">
           <div className="min-w-0">
             <h3
               id="copy-review-title"
-              className="text-[15px] font-semibold text-[#18181B] flex items-center gap-2"
+              className="text-[15px] font-semibold text-[#142B2B] flex items-center gap-2"
             >
-              <Sparkles className="w-4 h-4 text-[#0F766E]" />
+              <Sparkles className="w-4 h-4 text-[#078463]" />
               <span>核对并锁定译文</span>
             </h3>
-            <p className="text-[11.5px] text-[#71717A] mt-0.5">
+            <p className="text-[11.5px] text-[#657E7C] mt-0.5">
               确认各语种文案后再交给 Seedream 原生重绘；多行标题可按回车手动控制断行
             </p>
           </div>
@@ -197,10 +197,10 @@ export const CopyReviewModal: React.FC<CopyReviewModalProps> = ({
                 onClick={handleRetranslateCurrentLang}
                 disabled={Boolean(retranslatingLang)}
                 title={`重新调用模型翻译「${currentLang.name}」译文`}
-                className="h-8 px-2.5 rounded-lg border border-[#E5E5E0] bg-white hover:bg-[#F4F4F2] text-[12px] font-medium text-[#52524E] hover:text-[#18181B] inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                className="h-8 px-2.5 rounded-lg border border-[#DFECEA] bg-white hover:bg-[#F1F6F5] text-[12px] font-medium text-[#3F605C] hover:text-[#142B2B] inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
               >
                 <RotateCw
-                  className={`w-3.5 h-3.5 ${retranslatingLang ? 'animate-spin text-[#0F766E]' : ''}`}
+                  className={`w-3.5 h-3.5 ${retranslatingLang ? 'animate-spin text-[#078463]' : ''}`}
                 />
                 <span>{retranslatingLang ? '重译中...' : `重译${currentLang.name}`}</span>
               </button>
@@ -209,7 +209,7 @@ export const CopyReviewModal: React.FC<CopyReviewModalProps> = ({
               type="button"
               onClick={handleCancel}
               aria-label="关闭弹窗"
-              className="w-8 h-8 rounded-lg hover:bg-[#F4F4F2] flex items-center justify-center text-[#71717A] hover:text-[#18181B] cursor-pointer"
+              className="w-8 h-8 rounded-lg hover:bg-[#F1F6F5] flex items-center justify-center text-[#657E7C] hover:text-[#142B2B] cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -218,19 +218,19 @@ export const CopyReviewModal: React.FC<CopyReviewModalProps> = ({
 
         {/* Two-Tier Filter Bar: Level 1 Source Images (multi-image only) + Level 2 Languages */}
         {(session.sources.length > 1 || session.languages.length > 1) && (
-          <div className="border-b border-[#EFEFEC] bg-[#FAFAF8] shrink-0 divide-y divide-[#EFEFEC]">
+          <div className="border-b border-[#E8F2F0] bg-[#F8FBFA] shrink-0 divide-y divide-[#E8F2F0]">
             {/* Level 1: Source Image Tabs (multi-image only) */}
             {session.sources.length > 1 && (
               <div className="px-5 py-2 flex items-center gap-2 overflow-x-auto">
-                <span className="text-[11px] font-medium text-[#71717A] shrink-0">原图</span>
+                <span className="text-[11px] font-medium text-[#657E7C] shrink-0">原图</span>
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
                     onClick={() => setActiveSourceId('all')}
                     className={`px-2.5 py-1 rounded-lg text-[12px] font-medium shrink-0 transition-all cursor-pointer ${
                       activeSourceId === 'all'
-                        ? 'bg-[#18181B] text-white shadow-2xs'
-                        : 'bg-white border border-[#E5E5E0] text-[#52524E] hover:text-[#18181B]'
+                        ? 'bg-[#078463] text-white shadow-[0_4px_12px_-7px_rgba(7,132,99,0.5)]'
+                        : 'bg-white border border-[#DFECEA] text-[#3F605C] hover:text-[#142B2B]'
                     }`}
                   >
                     全部 ({session.sources.length})
@@ -246,8 +246,8 @@ export const CopyReviewModal: React.FC<CopyReviewModalProps> = ({
                         title={src.name}
                         className={`pl-1.5 pr-2.5 py-1 rounded-lg text-[12px] font-medium inline-flex items-center gap-1.5 shrink-0 max-w-[200px] transition-all cursor-pointer ${
                           active
-                            ? 'bg-[#18181B] text-white shadow-2xs'
-                            : 'bg-white border border-[#E5E5E0] text-[#52524E] hover:text-[#18181B]'
+                            ? 'bg-[#078463] text-white shadow-[0_4px_12px_-7px_rgba(7,132,99,0.5)]'
+                            : 'bg-white border border-[#DFECEA] text-[#3F605C] hover:text-[#142B2B]'
                         }`}
                       >
                         <img
@@ -260,7 +260,7 @@ export const CopyReviewModal: React.FC<CopyReviewModalProps> = ({
                         </span>
                         <span
                           className={`text-[10px] font-mono shrink-0 ${
-                            active ? 'text-white/75' : 'text-[#A1A1AA]'
+                            active ? 'text-white/75' : 'text-[#8DA7A4]'
                           }`}
                         >
                           {itemCount}
@@ -276,10 +276,10 @@ export const CopyReviewModal: React.FC<CopyReviewModalProps> = ({
             {session.languages.length > 1 && (
               <div
                 className={`px-5 py-2 flex items-center gap-2 overflow-x-auto ${
-                  session.sources.length > 1 ? 'bg-[#F5F5F2]/70' : ''
+                  session.sources.length > 1 ? 'bg-[#F3F8F7]/70' : ''
                 }`}
               >
-                <span className="text-[11px] font-medium text-[#71717A] shrink-0">语种</span>
+                <span className="text-[11px] font-medium text-[#657E7C] shrink-0">语种</span>
                 <div className="flex items-center gap-1.5">
                   {session.languages.map((lang) => {
                     const active = currentLang?.code === lang.code;
@@ -290,8 +290,8 @@ export const CopyReviewModal: React.FC<CopyReviewModalProps> = ({
                         onClick={() => setActiveLangCode(lang.code)}
                         className={`px-3 py-1 rounded-lg text-[11.5px] font-medium shrink-0 transition-all cursor-pointer ${
                           active
-                            ? 'bg-[#0F766E] text-white shadow-2xs'
-                            : 'bg-white border border-[#E5E5E0] text-[#52524E] hover:text-[#18181B]'
+                            ? 'bg-[#078463] text-white shadow-2xs'
+                            : 'bg-white border border-[#DFECEA] text-[#3F605C] hover:text-[#142B2B]'
                         }`}
                       >
                         {lang.name}
@@ -312,21 +312,21 @@ export const CopyReviewModal: React.FC<CopyReviewModalProps> = ({
             return (
               <div
                 key={src.id}
-                className="rounded-xl border border-[#E8E8E3] bg-[#FAFAF8] overflow-hidden"
+                className="rounded-xl border border-[#E6F0EE] bg-[#F8FBFA] overflow-hidden"
               >
-                <div className="px-4 py-2.5 border-b border-[#EFEFEC] bg-white flex items-center gap-3">
+                <div className="px-4 py-2.5 border-b border-[#E8F2F0] bg-white flex items-center gap-3">
                   <img
                     src={src.dataUri}
                     alt={src.name}
-                    className="w-8 h-10 object-cover rounded border border-[#E5E5E0] shrink-0"
+                    className="w-8 h-10 object-cover rounded border border-[#DFECEA] shrink-0"
                   />
                   <div className="min-w-0 flex-1">
-                    <div className="text-[12.5px] font-semibold text-[#18181B] truncate">
+                    <div className="text-[12.5px] font-semibold text-[#142B2B] truncate">
                       {session.sources.length > 1 ? `图 ${sIdx + 1} · ` : ''}
                       {src.name}
                     </div>
                     {ext?.appContext && (
-                      <div className="text-[11px] text-[#71717A] leading-snug mt-0.5">
+                      <div className="text-[11px] text-[#657E7C] leading-snug mt-0.5">
                         场景识别：{ext.appContext}
                       </div>
                     )}
@@ -334,20 +334,20 @@ export const CopyReviewModal: React.FC<CopyReviewModalProps> = ({
                 </div>
 
                 {items.length === 0 ? (
-                  <div className="p-4 text-[12px] text-[#71717A]">
+                  <div className="p-4 text-[12px] text-[#657E7C]">
                     未检测到明显文字，将直接按常规模式重绘。
                   </div>
                 ) : (
                   <div>
                     {/* Subtle Column Header */}
-                    <div className="hidden sm:grid sm:grid-cols-[54px_minmax(0,38%)_minmax(0,1fr)_82px] gap-3 px-4 py-1.5 bg-[#F4F4F1] border-b border-[#EAEAE5] text-[11px] font-medium text-[#71717A]">
+                    <div className="hidden sm:grid sm:grid-cols-[54px_minmax(0,38%)_minmax(0,1fr)_82px] gap-3 px-4 py-1.5 bg-[#F2F7F6] border-b border-[#E2EFEC] text-[11px] font-medium text-[#657E7C]">
                       <span>类型</span>
                       <span>原文</span>
                       <span>{currentLang?.name || '目标'}译文</span>
                       <span className="text-center">操作</span>
                     </div>
 
-                    <div className="divide-y divide-[#EFEFEC]">
+                    <div className="divide-y divide-[#E8F2F0]">
                       {items.map((item) => {
                         const itemKey = `${src.id}::${item.id}`;
                         const isKeep = Boolean(keepFlags[itemKey]);
@@ -373,11 +373,11 @@ export const CopyReviewModal: React.FC<CopyReviewModalProps> = ({
 
                             {/* Source Text + Full Unclipped Note */}
                             <div className="min-w-0 sm:pt-[7px]">
-                              <div className="text-[12.5px] leading-[20px] text-[#18181B] font-medium whitespace-pre-line break-words">
+                              <div className="text-[12.5px] leading-[20px] text-[#142B2B] font-medium whitespace-pre-line break-words">
                                 {item.text}
                               </div>
                               {item.reason && (
-                                <div className="mt-1 text-[11px] leading-[16px] text-[#71717A] break-words">
+                                <div className="mt-1 text-[11px] leading-[16px] text-[#657E7C] break-words">
                                   {item.reason}
                                 </div>
                               )}
@@ -386,7 +386,7 @@ export const CopyReviewModal: React.FC<CopyReviewModalProps> = ({
                             {/* Target Translation Input */}
                             <div className="min-w-0">
                               {isKeep ? (
-                                <div className="min-h-9 px-3 py-2 rounded-lg bg-[#EFEFEC]/70 border border-dashed border-[#D4D4CE] text-[12px] leading-[20px] text-[#71717A] flex items-center gap-1.5 w-full">
+                                <div className="min-h-9 px-3 py-2 rounded-lg bg-[#E8F2F0]/70 border border-dashed border-[#C4DBD5] text-[12px] leading-[20px] text-[#657E7C] flex items-center gap-1.5 w-full">
                                   <Lock className="w-3.5 h-3.5 shrink-0" />
                                   <span className="break-words">
                                     保留原文：{item.text.replace(/\n/g, ' ')}
@@ -411,7 +411,7 @@ export const CopyReviewModal: React.FC<CopyReviewModalProps> = ({
                                     }));
                                   }}
                                   placeholder={`输入 ${currentLang?.name || ''} 译文...`}
-                                  className="block w-full rounded-lg bg-white border border-[#E5E5E0] px-3 py-[7px] text-[12.5px] leading-[20px] text-[#18181B] focus:outline-none focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/10 resize-y"
+                                  className="block w-full rounded-lg bg-white border border-[#DFECEA] px-3 py-[7px] text-[12.5px] leading-[20px] text-[#142B2B] focus:outline-none focus:border-[#078463] focus:ring-2 focus:ring-[#078463]/10 resize-y"
                                 />
                               ) : (
                                 <input
@@ -429,7 +429,7 @@ export const CopyReviewModal: React.FC<CopyReviewModalProps> = ({
                                     }));
                                   }}
                                   placeholder={`输入 ${currentLang?.name || ''} 译文...`}
-                                  className="w-full h-9 rounded-lg bg-white border border-[#E5E5E0] px-3 text-[12.5px] leading-[20px] text-[#18181B] focus:outline-none focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/10"
+                                  className="w-full h-9 rounded-lg bg-white border border-[#DFECEA] px-3 text-[12.5px] leading-[20px] text-[#142B2B] focus:outline-none focus:border-[#078463] focus:ring-2 focus:ring-[#078463]/10"
                                 />
                               )}
                             </div>
@@ -443,7 +443,7 @@ export const CopyReviewModal: React.FC<CopyReviewModalProps> = ({
                               className={`h-9 w-full rounded-lg text-[11.5px] font-medium border transition-colors cursor-pointer ${
                                 isKeep
                                   ? 'bg-amber-50 border-amber-300 text-amber-900'
-                                  : 'bg-white border-[#E5E5E0] text-[#71717A] hover:text-[#18181B]'
+                                  : 'bg-white border-[#DFECEA] text-[#657E7C] hover:text-[#142B2B]'
                               }`}
                             >
                               {isKeep ? '已保留原文' : '保留原文'}
@@ -460,15 +460,15 @@ export const CopyReviewModal: React.FC<CopyReviewModalProps> = ({
         </div>
 
         {/* Footer */}
-        <footer className="px-5 py-3.5 border-t border-[#EFEFEC] bg-[#FAFAF8] flex items-center justify-between gap-3 shrink-0">
-          <div className="text-[11.5px] text-[#71717A]">
+        <footer className="px-5 py-3.5 border-t border-[#E8F2F0] bg-[#F8FBFA] flex items-center justify-between gap-3 shrink-0">
+          <div className="text-[11.5px] text-[#657E7C]">
             共 {session.sources.length} 张图 × {session.languages.length} 种语言，确认后锁定对照表送 Seedream 重绘
           </div>
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={handleCancel}
-              className="h-9 px-3.5 rounded-lg border border-[#E5E5E0] bg-white hover:bg-[#F4F4F2] text-[#3F3F46] text-[13px] font-medium cursor-pointer"
+              className="h-9 px-3.5 rounded-lg border border-[#DFECEA] bg-white hover:bg-[#F1F6F5] text-[#355551] text-[13px] font-medium cursor-pointer"
             >
               取消
             </button>
