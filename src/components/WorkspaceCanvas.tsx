@@ -416,7 +416,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
             src="/brand-icon.png"
             alt="Image Translate"
             onClick={onTriggerUpload}
-            className="w-16 h-16 rounded-2xl object-cover cursor-pointer hover:scale-[1.03] active:scale-[0.98] transition-transform mb-6 shadow-[0_12px_24px_-8px_rgba(24,24,27,0.28)]"
+            className="w-16 h-16 object-contain cursor-pointer hover:scale-[1.03] active:scale-[0.98] transition-transform mb-6 drop-shadow-[0_6px_12px_rgba(24,24,27,0.12)]"
           />
 
           {/* Hero Headline & Subtitle */}

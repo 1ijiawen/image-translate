@@ -71,7 +71,7 @@ export const TopNav: React.FC<TopNavProps> = ({
           <img
             src="/brand-icon.png"
             alt="Image Translate"
-            className="w-7 h-7 rounded-lg object-cover shrink-0 shadow-2xs"
+            className="w-7 h-7 object-contain shrink-0"
           />
           <span className="text-[14px] md:text-[15px] font-semibold tracking-tight text-[#18181B] whitespace-nowrap">
             Image Translate
