@@ -709,6 +709,74 @@ export function buildLockedTranslationPrompt({
   return lines.join('\n');
 }
 
+export function buildInspectImagePrompt({
+  targetLanguage,
+  lockedPlan = null,
+  customPrompt = '',
+}) {
+  const { code, cleanName, langLabel } = formatLanguageMeta(targetLanguage);
+  const isRtl = RTL_LANG_CODES.has(code);
+  const trimmedCustom = String(customPrompt || '').trim();
+
+  const expectedPairs = [];
+  if (lockedPlan && Array.isArray(lockedPlan.translations)) {
+    for (const pair of lockedPlan.translations) {
+      if (!pair?.source || !pair?.target) continue;
+      const src = collapseLineBreaks(pair.source);
+      const tgt = collapseLineBreaks(pair.target);
+      if (src && tgt && src !== tgt) {
+        expectedPairs.push(`- "${src}" → "${tgt}"`);
+      }
+    }
+  }
+
+  const keepTerms = Array.isArray(lockedPlan?.keepOriginalTerms)
+    ? lockedPlan.keepOriginalTerms
+        .map((t) => collapseLineBreaks(t).replace(/\s+/g, ' ').trim())
+        .filter(Boolean)
+    : [];
+
+  const lines = [
+    `你是一名严谨但客观的视觉本地化质检专家。请对比「图 1（原图）」与「图 2（生成图）」，判断图 2 是否通过${langLabel}本地化质检。`,
+  ];
+
+  if (trimmedCustom) {
+    lines.push(`\n用户额外要求参考：${trimmedCustom}`);
+  }
+  if (expectedPairs.length > 0) {
+    lines.push(`\n预期文案替换清单：\n${expectedPairs.slice(0, 24).join('\n')}`);
+  }
+  if (keepTerms.length > 0) {
+    lines.push(
+      `\n预期应保持原样不变的内容：${keepTerms.slice(0, 16).map((t) => `"${t}"`).join('、')}`
+    );
+  }
+
+  lines.push(`
+质检重点（仅针对明确会影响交付或上架的硬伤判不通过）：
+1. **漏译与源语言残留**：除预期保留词、品牌名、纯数字外，图 2 中主标题、副标题、气泡或明显 UI 标签是否残留原语言文字、未翻译或混入错误语种。
+2. **错字、乱码与重复渲染**：目标语文字是否有明显拼写错误、乱码字符、无意义符号（如多余的 "/" 或重复的 "+"）、同一短语重复画两遍、或关键单词被截断缺失。${
+    isRtl
+      ? `\n   - RTL 专项：${cleanName}文字是否出现明显断笔、字母孤立畸变、混入英文/中文残字或左右排版明显错乱。`
+      : ''
+  }
+3. **保留项损坏**：预期保持不变的品牌名、数字、百分比、价格或日期数值是否被错误改写、擦除或严重涂抹。
+4. **排版遮挡与画面破坏**：文字是否严重溢出控件边界、互相重叠糊成一团、或把设备外观、内嵌图标（如搜索/相机/按钮图标）、主体插画破坏变形。
+
+宽松容错原则（避免误报）：
+- 若译文语义、拼写正确且整体清晰可读，仅存在字体微调、正常换行变化、高亮胶囊随译文自适应变宽、或极小状态栏/背景装饰轻微模糊，**应判为通过（passed: true）**。
+- 只有存在明确可指出的硬伤时，才判为不通过（passed: false）。
+
+请严格返回一个合法 JSON 对象（不要输出 Markdown 代码块或任何额外解释）：
+{
+  "passed": true,
+  "summary": "简短中文总结（≤40字；通过时简述整体合格，不通过时点出最核心问题）",
+  "issues": ["若不通过，列出 1~3 条具体可读问题；通过则返回空数组 []"]
+}`);
+
+  return lines.join('\n');
+}
+
 export const DEFAULT_ARK_BASE_URL = 'https://ark.cn-beijing.volces.com/api/v3';
 
 export const PROVIDER_INFO = {

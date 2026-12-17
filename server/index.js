@@ -10,6 +10,7 @@ import {
   translateImageWithDoubao,
   extractTextsWithDoubao,
   translateTextsWithDoubao,
+  inspectTranslatedImageWithDoubao,
   testDoubaoConnection,
   listDoubaoModels,
   probeDoubaoModels,
@@ -347,6 +348,61 @@ app.post('/api/translate-image', async (req, res) => {
       error: err.message || '图片翻译生成失败',
       isRateLimit,
       retryAfterMs: Number(err?.retryAfterMs) || 0,
+      durationMs: Date.now() - startedAt,
+    });
+  }
+});
+
+// AI quality-check endpoint comparing source image, translated output, and locked plan
+app.post('/api/inspect-image', async (req, res) => {
+  const startedAt = Date.now();
+  try {
+    const {
+      apiKey,
+      baseUrl,
+      visionModel,
+      sourceImageDataUri = '',
+      outputImageDataUri,
+      targetLanguage,
+      lockedPlan = null,
+      customPrompt = '',
+    } = req.body || {};
+
+    if (!outputImageDataUri || typeof outputImageDataUri !== 'string') {
+      return res.status(400).json({ error: '缺少生成图片数据 (outputImageDataUri)' });
+    }
+    if (!targetLanguage || !targetLanguage.code || !targetLanguage.name) {
+      return res.status(400).json({ error: '缺少目标语言配置 (targetLanguage)' });
+    }
+
+    const creds = resolveCredentials(apiKey, baseUrl);
+    const effectiveVisionModel =
+      (visionModel && String(visionModel).trim()) || (process.env.ARK_VISION_MODEL || '').trim();
+    if (!effectiveVisionModel) {
+      return res
+        .status(400)
+        .json({ error: '请先在「API 与模型配置 → 视觉分析」中选择已开通的视觉分析模型' });
+    }
+
+    const result = await inspectTranslatedImageWithDoubao({
+      apiKey: creds.apiKey,
+      baseUrl: creds.baseUrl,
+      visionModel: effectiveVisionModel,
+      sourceImageDataUri: typeof sourceImageDataUri === 'string' ? sourceImageDataUri : '',
+      outputImageDataUri,
+      targetLanguage,
+      lockedPlan,
+      customPrompt,
+    });
+
+    res.json({
+      ...result,
+      durationMs: Date.now() - startedAt,
+    });
+  } catch (err) {
+    console.error('[inspect-image error]', err);
+    res.status(500).json({
+      error: err.message || '图片质检失败',
       durationMs: Date.now() - startedAt,
     });
   }

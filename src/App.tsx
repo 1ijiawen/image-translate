@@ -42,6 +42,7 @@ import {
 import {
   alignImageToExactSize,
   convertDataUriFormat,
+  createQcInspectionDataUri,
   inferImageFormatFromSource,
   measureImageDataUri,
   type SizeFitMode,
@@ -256,6 +257,7 @@ export function App() {
   const [countPerPair, setCountPerPair] = useState<number>(1);
   const [customPrompt, setCustomPrompt] = useState<string>('');
   const [reviewCopyBeforeRender, setReviewCopyBeforeRender] = useState<boolean>(false);
+  const [autoQcAfterRender, setAutoQcAfterRender] = useState<boolean>(false);
   const [copyReviewDialog, setCopyReviewDialog] = useState<{
     session: CopyReviewSession;
     resolve: (result: {
@@ -1162,6 +1164,7 @@ export function App() {
         customPromptOverride?: string;
         matchSourceSizeOverride?: boolean;
         sizeFitModeOverride?: SizeFitMode;
+        markQcPending?: boolean;
       }
     ): Promise<TranslationResultItem> => {
       const startedAt = Date.now();
@@ -1190,7 +1193,18 @@ export function App() {
       commitResults((prev) =>
         prev.map((r) =>
           r.id === item.id
-            ? { ...r, status: 'loading', error: undefined, resolution: resolvedTier }
+            ? {
+                ...r,
+                status: 'loading',
+                error: undefined,
+                resolution: resolvedTier,
+                excluded: false,
+                qcStatus: undefined,
+                qcSummary: undefined,
+                qcIssues: undefined,
+                qcModel: undefined,
+                qcDurationMs: undefined,
+              }
             : r
         )
       );
@@ -1289,6 +1303,11 @@ export function App() {
           model: data.model || modelToUse,
           durationMs: data.durationMs || Date.now() - startedAt,
           excluded: false,
+          qcStatus: options?.markQcPending ? 'pending' : undefined,
+          qcSummary: undefined,
+          qcIssues: undefined,
+          qcModel: undefined,
+          qcDurationMs: undefined,
         };
         commitResults((prev) => prev.map((r) => (r.id === item.id ? updated : r)));
         return updated;
@@ -1339,6 +1358,77 @@ export function App() {
       sizeFitMode,
       commitResults,
     ]
+  );
+
+  const inspectSingleItem = useCallback(
+    async (
+      item: TranslationResultItem,
+      lockedPlan?: LockedTranslationPlan,
+      customPromptOverride?: string
+    ): Promise<TranslationResultItem> => {
+      if (!effectiveVisionModel || item.status !== 'success' || !item.outputUrl) {
+        return item;
+      }
+      const startedAt = Date.now();
+      const effectiveCustomPrompt =
+        customPromptOverride !== undefined ? customPromptOverride : customPrompt;
+      try {
+        const [srcForQc, outForQc] = await Promise.all([
+          item.sourceDataUri
+            ? createQcInspectionDataUri(item.sourceDataUri, 1280)
+            : Promise.resolve(''),
+          createQcInspectionDataUri(item.outputUrl, 1536),
+        ]);
+        const res = await fetch('/api/inspect-image', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            apiKey: settings.apiKey,
+            baseUrl: settings.baseUrl,
+            visionModel: effectiveVisionModel,
+            sourceImageDataUri: srcForQc,
+            outputImageDataUri: outForQc,
+            targetLanguage: item.language,
+            lockedPlan:
+              lockedPlan && lockedPlan.translations.length > 0 ? lockedPlan : null,
+            customPrompt: effectiveCustomPrompt,
+          }),
+        });
+        const parsed = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(parsed?.error || `HTTP ${res.status}`);
+        }
+        const passed = Boolean(parsed?.passed);
+        const summary = String(parsed?.summary || '').trim();
+        const issues = Array.isArray(parsed?.issues)
+          ? parsed.issues.map((s: unknown) => String(s || '').trim()).filter(Boolean)
+          : [];
+        const inspected: TranslationResultItem = {
+          ...item,
+          qcStatus: passed ? 'passed' : 'failed',
+          qcSummary:
+            summary ||
+            (passed ? '译文完整清晰，画面与版式符合要求' : issues[0] || 'AI 质检未通过'),
+          qcIssues: passed ? [] : issues,
+          qcModel: String(parsed?.model || effectiveVisionModel),
+          qcDurationMs: Number(parsed?.durationMs) || Date.now() - startedAt,
+          excluded: passed ? Boolean(item.excluded) : true,
+        };
+        commitResults((prev) => prev.map((r) => (r.id === item.id ? inspected : r)));
+        return inspected;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'AI 质检请求失败';
+        const errored: TranslationResultItem = {
+          ...item,
+          qcStatus: 'error',
+          qcSummary: msg,
+          qcDurationMs: Date.now() - startedAt,
+        };
+        commitResults((prev) => prev.map((r) => (r.id === item.id ? errored : r)));
+        return errored;
+      }
+    },
+    [effectiveVisionModel, customPrompt, settings.apiKey, settings.baseUrl, commitResults]
   );
 
   const handleHistorySaveResult = useCallback(
@@ -1425,6 +1515,11 @@ export function App() {
           matchSourceSize: s.matchSourceSize,
           sizeFitMode: s.sizeFitMode,
           excluded: s.excluded,
+          qcStatus: s.qcStatus,
+          qcSummary: s.qcSummary,
+          qcIssues: s.qcIssues,
+          qcModel: s.qcModel,
+          qcDurationMs: s.qcDurationMs,
         })),
       };
     },
@@ -1624,9 +1719,58 @@ export function App() {
 
       setProgressText(`${progressVerb} 0/${itemsToRun.length}`);
       const concurrency = Math.max(1, Math.min(4, settings.concurrency || 2));
+      const shouldRunQc = autoQcAfterRender && Boolean(effectiveVisionModel);
       let nextIndex = 0;
       const finishedItems: TranslationResultItem[] = new Array(itemsToRun.length);
       let persistChain = Promise.resolve();
+
+      // Bounded async QC pool (up to 3 concurrent VLM checks) so image generation workers never stall
+      const qcTasks: Array<{ idx: number; done: TranslationResultItem; plan?: LockedTranslationPlan; promptOverride?: string }> = [];
+      let qcScheduled = 0;
+      let qcCompleted = 0;
+      let activeQcCount = 0;
+      const MAX_QC_CONCURRENCY = 3;
+      const qcWaiters: Array<() => void> = [];
+      let generationAllDone = false;
+
+      const kickQcPool = () => {
+        while (activeQcCount < MAX_QC_CONCURRENCY && qcScheduled < qcTasks.length) {
+          const task = qcTasks[qcScheduled++];
+          activeQcCount++;
+          void (async () => {
+            try {
+              const inspected = await inspectSingleItem(
+                task.done,
+                task.plan,
+                task.promptOverride
+              );
+              finishedItems[task.idx] = inspected;
+              persistChain = persistChain.then(() =>
+                persistTaskSnapshot(
+                  taskId,
+                  resultsRef.current,
+                  targetSources,
+                  effectiveMode,
+                  taskCreatedAt,
+                  thumbCache
+                )
+              );
+            } finally {
+              activeQcCount--;
+              qcCompleted++;
+              if (generationAllDone) {
+                setProgressText(`AI 质检中 ${qcCompleted}/${qcTasks.length}`);
+              }
+              kickQcPool();
+              if (generationAllDone && activeQcCount === 0 && qcScheduled >= qcTasks.length) {
+                while (qcWaiters.length > 0) {
+                  qcWaiters.shift()?.();
+                }
+              }
+            }
+          })();
+        }
+      };
 
       const worker = async () => {
         while (nextIndex < itemsToRun.length) {
@@ -1635,17 +1779,21 @@ export function App() {
           const plan =
             (useItemSnapshot ? lockedPlansByItemId.get(item.id) : undefined) ||
             lockedPlans?.get(`${item.sourceImageId}::${item.language.code}`);
+          const promptOverride = useItemSnapshot ? (item.customPrompt ?? '') : undefined;
           const done = await translateSingleItem(
             item,
             undefined,
             plan,
             useItemSnapshot
               ? {
-                  customPromptOverride: item.customPrompt ?? '',
+                  customPromptOverride: promptOverride,
                   matchSourceSizeOverride: item.matchSourceSize ?? true,
                   sizeFitModeOverride: item.sizeFitMode ?? 'contain-stretch',
+                  markQcPending: shouldRunQc,
                 }
-              : undefined
+              : shouldRunQc
+                ? { markQcPending: true }
+                : undefined
           );
           finishedItems[currentIdx] = done;
           completedCount++;
@@ -1662,12 +1810,30 @@ export function App() {
               thumbCache
             )
           );
+
+          if (shouldRunQc && done.status === 'success' && done.outputUrl) {
+            qcTasks.push({ idx: currentIdx, done, plan, promptOverride });
+            kickQcPool();
+          }
         }
       };
 
       await Promise.all(
         Array.from({ length: Math.min(concurrency, itemsToRun.length) }, () => worker())
       );
+      generationAllDone = true;
+
+      if (qcTasks.length > 0 && (activeQcCount > 0 || qcScheduled < qcTasks.length)) {
+        setProgressText(`AI 质检中 ${qcCompleted}/${qcTasks.length}`);
+        await new Promise<void>((resolve) => {
+          if (activeQcCount === 0 && qcScheduled >= qcTasks.length) {
+            resolve();
+          } else {
+            qcWaiters.push(resolve);
+          }
+        });
+      }
+
       await persistChain;
 
       setIsGenerating(false);
@@ -1676,8 +1842,11 @@ export function App() {
     },
     [
       settings.concurrency,
+      autoQcAfterRender,
+      effectiveVisionModel,
       prepareSmartLockedPlans,
       translateSingleItem,
+      inspectSingleItem,
       persistTaskSnapshot,
       persistSingleResult,
       showToast,
@@ -1796,8 +1965,16 @@ export function App() {
       return;
     }
     const newlySucceeded = finishedItems.filter((i) => i && i.status === 'success' && i.outputUrl);
+    const qcFailedCount = newlySucceeded.filter((i) => i.qcStatus === 'failed').length;
     if (newlySucceeded.length > 0) {
-      showToast(`完成：新增 ${newlySucceeded.length}/${queue.length} 张已生成`, 'success');
+      if (qcFailedCount > 0) {
+        showToast(
+          `完成：新增 ${newlySucceeded.length}/${queue.length} 张，其中 ${qcFailedCount} 张未通过 AI 质检已自动置灰`,
+          'info'
+        );
+      } else {
+        showToast(`完成：新增 ${newlySucceeded.length}/${queue.length} 张已生成`, 'success');
+      }
       setSelectedLangCodes([]);
     } else {
       showToast('全部生成失败，请查看卡片内错误提示', 'error');
@@ -1841,11 +2018,25 @@ export function App() {
       useItemSnapshot: true,
     });
 
-    const recovered = finishedItems.filter((i) => i && i.status === 'success' && i.outputUrl).length;
+    const recoveredItems = finishedItems.filter((i) => i && i.status === 'success' && i.outputUrl);
+    const recovered = recoveredItems.length;
+    const qcFailedCount = recoveredItems.filter((i) => i.qcStatus === 'failed').length;
     if (recovered === failedItems.length) {
-      showToast(`失败项已全部重试成功 (${recovered}/${failedItems.length})`, 'success');
+      if (qcFailedCount > 0) {
+        showToast(
+          `失败项已全部重试 (${recovered}/${failedItems.length})，其中 ${qcFailedCount} 张未通过 AI 质检已自动置灰`,
+          'info'
+        );
+      } else {
+        showToast(`失败项已全部重试成功 (${recovered}/${failedItems.length})`, 'success');
+      }
     } else if (recovered > 0) {
-      showToast(`重试完成：${recovered}/${failedItems.length} 张成功`, 'info');
+      showToast(
+        qcFailedCount > 0
+          ? `重试完成：${recovered}/${failedItems.length} 张成功（${qcFailedCount} 张未通过 AI 质检已置灰）`
+          : `重试完成：${recovered}/${failedItems.length} 张成功`,
+        'info'
+      );
     } else {
       showToast('失败项重试均未成功，请检查错误提示或模型配置', 'error');
     }
@@ -1895,33 +2086,58 @@ export function App() {
       }
 
       setProgressText(wasError ? '重试中 0/1' : '重绘中 0/1');
+      const shouldRunQc = autoQcAfterRender && Boolean(effectiveVisionModel);
       const done = await translateSingleItem(item, targetModel, plan, {
         customPromptOverride: itemCustomPrompt,
         matchSourceSizeOverride: itemMatchSourceSize,
         sizeFitModeOverride: itemSizeFitMode,
+        markQcPending: shouldRunQc,
       });
       if (sourceImages.length > 0) {
         const taskId = activeTaskId || `task_${Date.now()}`;
         if (!activeTaskId) setActiveTaskId(taskId);
-        const updatedAll = commitResults((prev) =>
-          prev.map((r) => (r.id === item.id ? done : r))
-        );
         const existingHistoryItem = historyItems.find((h) => h.id === taskId);
         const effectiveMode: TranslationMode =
           mode === 'many-to-one' && sourceImages.length === 1 ? 'one-to-many' : mode;
         if (effectiveMode !== mode) {
           setMode(effectiveMode);
         }
+        const updatedAfterGen = commitResults((prev) =>
+          prev.map((r) => (r.id === item.id ? done : r))
+        );
         await persistSingleResult(
           taskId,
           done,
-          updatedAll,
+          updatedAfterGen,
           sourceImages,
           effectiveMode,
           existingHistoryItem?.createdAt
         );
         if (done.status === 'success') {
-          showToast(`「${item.language.name}」已重新生成`, 'success');
+          if (shouldRunQc && done.outputUrl) {
+            setProgressText('AI 质检中 0/1');
+            const inspected = await inspectSingleItem(done, plan, itemCustomPrompt);
+            const updatedAfterQc = commitResults((prev) =>
+              prev.map((r) => (r.id === item.id ? inspected : r))
+            );
+            await persistTaskSnapshot(
+              taskId,
+              updatedAfterQc,
+              sourceImages,
+              effectiveMode,
+              existingHistoryItem?.createdAt
+            );
+            if (inspected.qcStatus === 'failed') {
+              showToast(
+                `「${item.language.name}」已重绘，AI 质检未通过已自动置灰：${inspected.qcSummary || '请查看原因'}`,
+                'info'
+              );
+            } else {
+              showToast(`「${item.language.name}」已重新生成`, 'success');
+            }
+          } else {
+            showToast(`「${item.language.name}」已重新生成`, 'success');
+          }
         }
       }
     } finally {
@@ -2120,6 +2336,9 @@ export function App() {
         sourceHeight: matched?.height,
         status,
         error,
+        qcStatus: r.qcStatus === 'pending' ? 'error' : r.qcStatus,
+        qcSummary:
+          r.qcStatus === 'pending' ? '页面刷新或中断，质检未完成' : r.qcSummary,
         customPrompt: r.customPrompt !== undefined ? r.customPrompt : taskDefaultCustomPrompt,
         matchSourceSize:
           r.matchSourceSize !== undefined ? r.matchSourceSize : taskDefaultMatchSize,
@@ -2257,6 +2476,8 @@ export function App() {
           onResolutionChange={setResolution}
           reviewCopyBeforeRender={reviewCopyBeforeRender}
           onReviewCopyBeforeRenderChange={setReviewCopyBeforeRender}
+          autoQcAfterRender={autoQcAfterRender}
+          onAutoQcAfterRenderChange={setAutoQcAfterRender}
           matchSourceSize={matchSourceSize}
           onMatchSourceSizeChange={setMatchSourceSize}
           sizeFitMode={sizeFitMode}

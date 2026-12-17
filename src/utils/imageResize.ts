@@ -391,3 +391,33 @@ export async function alignImageToExactSize(
     }
   });
 }
+
+/**
+ * Create a lightweight JPEG Data URI (max side <= maxSide px) for fast VLM QC inspection
+ * without mutating or degrading the actual full-resolution exported image.
+ */
+export async function createQcInspectionDataUri(
+  imageDataUri: string,
+  maxSide = 1536
+): Promise<string> {
+  if (!imageDataUri) return '';
+  try {
+    return await runSerializedResize(async () => {
+      const img = await loadHtmlImage(imageDataUri);
+      const w = img.naturalWidth;
+      const h = img.naturalHeight;
+      if (!w || !h) return imageDataUri;
+      const scale = Math.max(w, h) > maxSide ? maxSide / Math.max(w, h) : 1;
+      const targetW = Math.max(1, Math.round(w * scale));
+      const targetH = Math.max(1, Math.round(h * scale));
+      const outCanvas = resampleToCanvas(img, 0, 0, w, h, targetW, targetH);
+      try {
+        return outCanvas.toDataURL('image/jpeg', 0.88);
+      } finally {
+        releaseCanvas(outCanvas);
+      }
+    });
+  } catch {
+    return imageDataUri;
+  }
+}

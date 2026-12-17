@@ -66,6 +66,8 @@ export interface UploadedImage {
   sizeBytes: number;
 }
 
+export type QualityCheckStatus = 'pending' | 'passed' | 'failed' | 'error';
+
 export interface TranslationResultItem {
   id: string;
   sourceImageId: string;
@@ -90,6 +92,11 @@ export interface TranslationResultItem {
   matchSourceSize?: boolean;
   sizeFitMode?: 'contain-stretch' | 'cover';
   excluded?: boolean;
+  qcStatus?: QualityCheckStatus;
+  qcSummary?: string;
+  qcIssues?: string[];
+  qcModel?: string;
+  qcDurationMs?: number;
   createdAt: number;
 }
 
@@ -203,5 +210,10 @@ export interface HistoryTask {
     matchSourceSize?: boolean;
     sizeFitMode?: 'contain-stretch' | 'cover';
     excluded?: boolean;
+    qcStatus?: QualityCheckStatus;
+    qcSummary?: string;
+    qcIssues?: string[];
+    qcModel?: string;
+    qcDurationMs?: number;
   }>;
 }

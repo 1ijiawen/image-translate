@@ -22,6 +22,8 @@ import {
   Folder,
   Eye,
   EyeOff,
+  ShieldCheck,
+  ShieldAlert,
 } from 'lucide-react';
 import type {
   TranslationMode,
@@ -120,8 +122,10 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
   );
   const setLightboxItem = useCallback((item: TranslationResultItem | null) => {
     setLightboxItemId(item ? item.id : null);
+    setShowQcDetails(false);
   }, []);
   const [showPromptPanel, setShowPromptPanel] = useState(false);
+  const [showQcDetails, setShowQcDetails] = useState(false);
   const [zipping, setZipping] = useState(false);
   const [zipMenuOpen, setZipMenuOpen] = useState(false);
   const [stageDragging, setStageDragging] = useState(false);
@@ -761,6 +765,41 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                 #{item.variantIndex}
               </span>
             )}
+            {item.status === 'success' && item.qcStatus === 'pending' && (
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-teal-50 border border-[#CBE3DF] text-[10px] font-medium text-[#0F766E] shrink-0">
+                <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                质检中
+              </span>
+            )}
+            {item.status === 'success' && item.qcStatus === 'passed' && (
+              <span
+                title={item.qcSummary || 'AI 质检通过'}
+                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200/80 text-[10px] font-medium text-emerald-700 shrink-0"
+              >
+                <ShieldCheck className="w-2.5 h-2.5" />
+                质检通过
+              </span>
+            )}
+            {item.status === 'success' && item.qcStatus === 'failed' && (
+              <span
+                title={
+                  [item.qcSummary, ...(item.qcIssues || [])].filter(Boolean).join('；') ||
+                  'AI 质检未通过'
+                }
+                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-rose-50 border border-rose-200/90 text-[10px] font-medium text-rose-700 shrink-0"
+              >
+                <ShieldAlert className="w-2.5 h-2.5" />
+                质检未通过
+              </span>
+            )}
+            {item.status === 'success' && item.qcStatus === 'error' && (
+              <span
+                title={item.qcSummary || 'AI 质检异常，未拦截导出'}
+                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200/80 text-[10px] font-medium text-amber-700 shrink-0"
+              >
+                质检异常
+              </span>
+            )}
           </div>
           <div
             className={`flex items-center gap-1.5 shrink-0 text-[11px] font-mono tabular-nums ${
@@ -919,31 +958,72 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                 loading="lazy"
                 decoding="async"
                 onClick={() => {
-                  if (isExcluded) return;
                   setShowPromptPanel(false);
                   setLightboxItem(item);
                 }}
-                className={`max-h-full max-w-full object-contain rounded-lg transition-all ${
-                  isExcluded ? 'grayscale opacity-45 cursor-default select-none' : 'cursor-zoom-in'
+                className={`max-h-full max-w-full object-contain rounded-lg transition-all cursor-zoom-in ${
+                  isExcluded ? 'grayscale opacity-45' : ''
                 }`}
               />
+              {item.qcStatus === 'pending' && !isExcluded && (
+                <div className="pointer-events-none absolute top-3 left-3 px-2 py-1 rounded-md bg-white/95 border border-[#CBE3DF] shadow-xs text-[11px] font-medium text-[#0F766E] inline-flex items-center gap-1.5">
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                  AI 质检中...
+                </div>
+              )}
+              {!isExcluded && item.qcStatus === 'failed' && (
+                <div
+                  title={[item.qcSummary, ...(item.qcIssues || [])].filter(Boolean).join('；')}
+                  className="pointer-events-none absolute top-3 left-3 max-w-[calc(100%-24px)] px-2.5 py-1 rounded-md bg-amber-50/95 border border-amber-200 shadow-xs text-[11px] text-amber-900 flex items-center gap-1.5"
+                >
+                  <ShieldAlert className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                  <span className="truncate">
+                    已恢复导出 · AI 原提示：{item.qcSummary || '存在排版或译文问题'}
+                  </span>
+                </div>
+              )}
               {isExcluded && (
-                <div className="absolute inset-0 bg-[#18181B]/[0.14] backdrop-blur-[1px] flex items-center justify-center p-4 cursor-default select-none">
-                  <div className="bg-white/95 border border-[#D4D4CE] shadow-md rounded-xl px-4 py-3 flex flex-col items-center gap-1.5 text-center">
-                    <div className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-[#3F3F46]">
-                      <EyeOff className="w-4 h-4 text-[#71717A]" />
-                      <span>已排除导出</span>
-                    </div>
-                    <p className="text-[11px] text-[#71717A]">打包下载时将自动跳过</p>
-                    <button
-                      type="button"
-                      disabled={isGenerating}
-                      onClick={() => onToggleExcludeItem(item)}
-                      className="mt-1 px-3 py-1 rounded-lg bg-[#0F766E] hover:bg-[#0D655E] disabled:opacity-40 text-white text-[11.5px] font-medium inline-flex items-center gap-1 transition-colors cursor-pointer"
-                    >
-                      <Eye className="w-3.5 h-3.5" />
-                      <span>恢复导出</span>
-                    </button>
+                <div className="absolute inset-0 bg-[#18181B]/[0.16] backdrop-blur-[1px] flex items-center justify-center p-4">
+                  <div className="bg-white/95 border border-[#D4D4CE] shadow-md rounded-xl px-4 py-3 flex flex-col items-center gap-1.5 text-center max-w-[300px] w-full">
+                    {item.qcStatus === 'failed' ? (
+                      <>
+                        <div className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-rose-700">
+                          <ShieldAlert className="w-4 h-4 text-rose-600 shrink-0" />
+                          <span>AI 质检未通过（已自动置灰）</span>
+                        </div>
+                        {item.qcSummary && (
+                          <p className="text-[11.5px] font-medium text-[#27272A] leading-snug break-words">
+                            {item.qcSummary}
+                          </p>
+                        )}
+                        {item.qcIssues && item.qcIssues.length > 0 && (
+                          <ul className="w-full max-h-20 overflow-y-auto text-left text-[11px] text-rose-800 bg-rose-50/90 border border-rose-200/80 rounded-lg px-2.5 py-1.5 space-y-0.5 leading-snug">
+                            {item.qcIssues.map((issue, idx) => (
+                              <li key={idx} className="break-words">
+                                • {issue}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        <div className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-[#3F3F46]">
+                          <EyeOff className="w-4 h-4 text-[#71717A]" />
+                          <span>已排除导出</span>
+                        </div>
+                        <p className="text-[11px] text-[#71717A]">打包下载时将自动跳过</p>
+                        <button
+                          type="button"
+                          disabled={isGenerating}
+                          onClick={() => onToggleExcludeItem(item)}
+                          className="mt-1 px-3 py-1 rounded-lg bg-[#0F766E] hover:bg-[#0D655E] disabled:opacity-40 text-white text-[11.5px] font-medium inline-flex items-center gap-1 transition-colors cursor-pointer"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          <span>恢复导出</span>
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
               )}
@@ -988,46 +1068,26 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                 <div className="relative">
                   <button
                     type="button"
-                    disabled={isGenerating || isExcluded}
+                    disabled={isGenerating}
                     onClick={(e) => {
-                      if (isExcluded) return;
                       toggleModelMenu(e, `${item.id}:ok`, false);
                     }}
-                    title={
-                      isExcluded
-                        ? '已排除导出，请先恢复后再操作'
-                        : '重新生成（立即原地重绘 / 新建单图项目重新生成）'
-                    }
-                    className={`px-2 py-1 rounded-md border text-[11.5px] font-medium inline-flex items-center gap-1 transition-colors ${
-                      isExcluded
-                        ? 'border-[#DCDCD5] bg-white/50 text-[#A1A1AA] cursor-not-allowed'
-                        : 'border-[#E5E5E0] bg-white hover:bg-[#F4F4F2] disabled:opacity-40 text-[#27272A] cursor-pointer'
-                    }`}
+                    title="重新生成（立即原地重绘 / 新建单图项目重新生成）"
+                    className="px-2 py-1 rounded-md border border-[#E5E5E0] bg-white hover:bg-[#F4F4F2] disabled:opacity-40 text-[#27272A] text-[11.5px] font-medium inline-flex items-center gap-1 transition-colors cursor-pointer"
                   >
-                    <RefreshCw
-                      className={`w-3 h-3 ${isExcluded ? 'text-[#A1A1AA]' : 'text-[#0F766E]'}`}
-                    />
+                    <RefreshCw className="w-3 h-3 text-[#0F766E]" />
                     <span>重新生成</span>
-                    <ChevronDown
-                      className={`w-3 h-3 ${isExcluded ? 'text-[#A1A1AA]' : 'text-[#71717A]'}`}
-                    />
+                    <ChevronDown className="w-3 h-3 text-[#71717A]" />
                   </button>
-                  {!isExcluded && renderRegenerateMenu(item, `${item.id}:ok`)}
+                  {renderRegenerateMenu(item, `${item.id}:ok`)}
                 </div>
                 <button
                   type="button"
-                  disabled={isExcluded}
                   onClick={() => {
-                    if (isExcluded) return;
                     setShowPromptPanel(false);
                     setLightboxItem(item);
                   }}
-                  title={isExcluded ? '已排除导出，请先恢复后再操作' : undefined}
-                  className={`px-2.5 py-1 rounded-md text-[11.5px] font-medium transition-colors ${
-                    isExcluded
-                      ? 'bg-[#E5E5DF]/80 text-[#A1A1AA] cursor-not-allowed'
-                      : 'bg-[#F4F4F2] hover:bg-[#E7E7E2] text-[#27272A] cursor-pointer'
-                  }`}
+                  className="px-2.5 py-1 rounded-md bg-[#F4F4F2] hover:bg-[#E7E7E2] text-[#27272A] text-[11.5px] font-medium transition-colors cursor-pointer"
                 >
                   对比
                 </button>
@@ -1038,7 +1098,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                     if (isExcluded) return;
                     handleDownloadSingleImage(item);
                   }}
-                  title={isExcluded ? '已排除导出，请先恢复后再操作' : undefined}
+                  title={isExcluded ? '已排除导出，请先恢复后再下载' : undefined}
                   className={`px-2.5 py-1 rounded-md text-[11.5px] font-medium inline-flex items-center gap-1 transition-colors ${
                     isExcluded
                       ? 'border border-[#DCDCD5] bg-white/50 text-[#A1A1AA] cursor-not-allowed'
@@ -1338,6 +1398,17 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                 </span>
               </div>
               <div className="flex items-center gap-2 shrink-0">
+                {lightboxItem.excluded && (
+                  <button
+                    type="button"
+                    disabled={isGenerating}
+                    onClick={() => onToggleExcludeItem(lightboxItem)}
+                    className="px-3 py-1.5 rounded-lg bg-[#0F766E] hover:bg-[#0D655E] disabled:opacity-40 text-white text-[12px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Eye className="w-3.5 h-3.5" />
+                    恢复导出
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setShowPromptPanel((v) => !v)}
@@ -1352,8 +1423,17 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => handleDownloadSingleImage(lightboxItem)}
-                  className="px-3.5 py-1.5 rounded-lg bg-[#18181B] hover:bg-[#27272A] text-white text-[12px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                  disabled={Boolean(lightboxItem.excluded)}
+                  title={lightboxItem.excluded ? '当前图片已置灰排除，请先恢复导出' : undefined}
+                  onClick={() => {
+                    if (lightboxItem.excluded) return;
+                    handleDownloadSingleImage(lightboxItem);
+                  }}
+                  className={`px-3.5 py-1.5 rounded-lg text-[12px] font-medium inline-flex items-center gap-1.5 ${
+                    lightboxItem.excluded
+                      ? 'bg-[#E5E5DF] text-[#A1A1AA] cursor-not-allowed'
+                      : 'bg-[#18181B] hover:bg-[#27272A] text-white cursor-pointer'
+                  }`}
                 >
                   <Download className="w-3.5 h-3.5" />
                   下载原图
@@ -1367,6 +1447,50 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                 </button>
               </div>
             </div>
+
+            {lightboxItem.qcStatus === 'failed' && (
+              <div className="px-5 py-2 bg-rose-50/90 border-b border-rose-200/80 text-[12px] text-rose-900 shrink-0 space-y-1.5">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2 min-w-0 flex-1">
+                    <ShieldAlert className="w-4 h-4 text-rose-600 shrink-0" />
+                    <span className="font-semibold shrink-0">AI 质检未通过：</span>
+                    <span
+                      className="truncate"
+                      title={lightboxItem.qcSummary || '检测到译文或画面异常'}
+                    >
+                      {lightboxItem.qcSummary || '检测到译文或画面异常'}
+                    </span>
+                  </div>
+                  {lightboxItem.qcIssues && lightboxItem.qcIssues.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowQcDetails((v) => !v)}
+                      className="px-2 py-1 rounded-md border border-rose-200 bg-white/80 hover:bg-white text-rose-700 text-[11.5px] font-medium inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                    >
+                      <span>
+                        {showQcDetails
+                          ? '收起明细'
+                          : `查看明细 (${lightboxItem.qcIssues.length})`}
+                      </span>
+                      <ChevronDown
+                        className={`w-3 h-3 transition-transform ${
+                          showQcDetails ? 'rotate-180' : ''
+                        }`}
+                      />
+                    </button>
+                  )}
+                </div>
+                {showQcDetails && lightboxItem.qcIssues && lightboxItem.qcIssues.length > 0 && (
+                  <ul className="pl-6 text-[11.5px] text-rose-800 space-y-0.5 leading-relaxed">
+                    {lightboxItem.qcIssues.map((issue, idx) => (
+                      <li key={idx} className="break-words">
+                        • {issue}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
 
             <div className="flex-1 min-h-0 overflow-hidden flex flex-col lg:flex-row">
               <div className="flex-1 min-h-0 flex items-center justify-center">

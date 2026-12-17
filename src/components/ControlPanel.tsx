@@ -66,6 +66,8 @@ interface ControlPanelProps {
   onResolutionChange: (res: ResolutionTier) => void;
   reviewCopyBeforeRender: boolean;
   onReviewCopyBeforeRenderChange: (val: boolean) => void;
+  autoQcAfterRender: boolean;
+  onAutoQcAfterRenderChange: (val: boolean) => void;
   matchSourceSize: boolean;
   onMatchSourceSizeChange: (val: boolean) => void;
   sizeFitMode: SizeFitMode;
@@ -126,6 +128,8 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
   onResolutionChange,
   reviewCopyBeforeRender,
   onReviewCopyBeforeRenderChange,
+  autoQcAfterRender,
+  onAutoQcAfterRenderChange,
   matchSourceSize,
   onMatchSourceSizeChange,
   sizeFitMode,
@@ -937,6 +941,34 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                 <span
                   className={`pointer-events-none inline-block h-4 w-4 rounded-full bg-white shadow-xs transform transition-transform ${
                     reviewCopyBeforeRender ? 'translate-x-4' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
+
+            <div className="pt-2 border-t border-[#CBE3DF]/60 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-[12.5px] font-medium text-[#18181B]">
+                  生成后 AI 自动质检
+                </div>
+                <div className="text-[11px] text-[#52524E] mt-0.5 leading-snug">
+                  {autoQcAfterRender
+                    ? '出图后由视觉模型复核，不通过自动置灰并提示原因'
+                    : '出图后不额外调用视觉模型质检'}
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={autoQcAfterRender}
+                onClick={() => onAutoQcAfterRenderChange(!autoQcAfterRender)}
+                className={`relative inline-flex h-5 w-9 shrink-0 rounded-full border-2 border-transparent transition-colors cursor-pointer ${
+                  autoQcAfterRender ? 'bg-[#0F766E]' : 'bg-[#D4D4CE]'
+                }`}
+              >
+                <span
+                  className={`pointer-events-none inline-block h-4 w-4 rounded-full bg-white shadow-xs transform transition-transform ${
+                    autoQcAfterRender ? 'translate-x-4' : 'translate-x-0'
                   }`}
                 />
               </button>

@@ -12,6 +12,7 @@ import {
   buildExtractTextsPrompt,
   buildTranslateTextsPrompt,
   buildLockedTranslationPrompt,
+  buildInspectImagePrompt,
   getCachedModelList,
   setCachedModelList,
   getCachedProbeResult,
@@ -1106,5 +1107,68 @@ export async function translateTextsWithDoubao({
   return {
     translations: mergedTranslations,
     model: usedModel,
+  };
+}
+
+/**
+ * Use Doubao VLM to compare source and generated images and determine whether localization QC passed.
+ */
+export async function inspectTranslatedImageWithDoubao({
+  apiKey,
+  baseUrl,
+  visionModel,
+  sourceImageDataUri,
+  outputImageDataUri,
+  targetLanguage,
+  lockedPlan = null,
+  customPrompt = '',
+}) {
+  const prompt = buildInspectImagePrompt({
+    targetLanguage,
+    lockedPlan,
+    customPrompt,
+  });
+
+  const contentParts = [];
+  if (sourceImageDataUri) {
+    contentParts.push(
+      { type: 'text', text: '图 1（原图）：' },
+      { type: 'image_url', image_url: { url: sourceImageDataUri } }
+    );
+  }
+  contentParts.push(
+    { type: 'text', text: sourceImageDataUri ? '图 2（生成图）：' : '待质检生成图：' },
+    { type: 'image_url', image_url: { url: outputImageDataUri } },
+    { type: 'text', text: prompt }
+  );
+
+  const { json, model } = await callDoubaoChatJson({
+    apiKey,
+    baseUrl,
+    visionModel,
+    messages: [{ role: 'user', content: contentParts }],
+    maxTokens: 800,
+    timeoutMs: 60000,
+  });
+
+  const rawIssues = Array.isArray(json?.issues) ? json.issues : [];
+  const issues = rawIssues
+    .map((item) => String(item || '').trim())
+    .filter(Boolean)
+    .slice(0, 4);
+
+  const passed = typeof json?.passed === 'boolean' ? json.passed : issues.length === 0;
+  let summary = String(json?.summary || '').trim();
+  if (!summary) {
+    summary = passed
+      ? '译文完整清晰，画面与版式符合要求'
+      : issues[0] || 'AI 质检发现图文或排版异常';
+  }
+
+  return {
+    passed,
+    summary,
+    issues: passed ? [] : issues.length > 0 ? issues : [summary],
+    model,
   };
 }

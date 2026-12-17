@@ -51,6 +51,11 @@ export function stripTaskBlobs(task: HistoryTask): HistoryTask {
       matchSourceSize: r.matchSourceSize,
       sizeFitMode: r.sizeFitMode,
       excluded: r.excluded,
+      qcStatus: r.qcStatus,
+      qcSummary: r.qcSummary,
+      qcIssues: r.qcIssues,
+      qcModel: r.qcModel,
+      qcDurationMs: r.qcDurationMs,
     })),
   };
 }
