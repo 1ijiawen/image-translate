@@ -1115,6 +1115,7 @@ async function callDoubaoChatJson({
   const endpoint = `${normalizeBaseUrl(baseUrl)}/chat/completions`;
   let stripThinking = false;
   let stripResponseFormat = false;
+  let stripFrequencyPenalty = false;
 
   async function postChat(bodyObj) {
     const res = await fetchWithConnectRetry(
@@ -1141,22 +1142,32 @@ async function callDoubaoChatJson({
   }
 
   let lastJsonErr = null;
-  for (let attempt = 0; attempt < 2; attempt++) {
+  let lastFinishReason = '';
+  for (let attempt = 0; attempt < 3; attempt++) {
     const effectiveMaxTokens =
-      attempt === 0 ? maxTokens : Math.min(8192, Math.max(maxTokens * 2, 4096));
+      attempt === 0
+        ? maxTokens
+        : attempt === 1
+          ? Math.min(8192, Math.max(maxTokens * 2, 4096))
+          : 8192;
+    const temperature = attempt === 0 ? 0.1 : attempt === 1 ? 0.25 : 0.4;
+    const frequencyPenalty = attempt === 0 ? undefined : attempt === 1 ? 0.2 : 0.4;
     let payload = {
       model: resolvedModel,
       messages,
-      temperature: attempt === 0 ? 0.1 : 0,
+      temperature,
       max_tokens: effectiveMaxTokens,
+      ...(frequencyPenalty !== undefined && !stripFrequencyPenalty
+        ? { frequency_penalty: frequencyPenalty }
+        : {}),
       ...(stripThinking ? {} : { thinking: { type: 'disabled' } }),
       ...(stripResponseFormat ? {} : { response_format: { type: 'json_object' } }),
     };
 
     let result = await postChat(payload);
 
-    // Strip optional fields if a specific Doubao VLM doesn't accept thinking / response_format
-    for (let retry = 0; retry < 2 && !result.ok && result.status === 400; retry++) {
+    // Strip optional fields if a specific Doubao VLM doesn't accept thinking / response_format / frequency_penalty
+    for (let retry = 0; retry < 3 && !result.ok && result.status === 400; retry++) {
       const errMsg = String(result.json?.error?.message || result.json?.message || '');
       const errCode = String(result.json?.error?.code || '');
       if (/ModelNotOpen/i.test(errCode)) break;
@@ -1173,6 +1184,12 @@ async function callDoubaoChatJson({
         delete next.response_format;
         payload = next;
         stripped = true;
+      } else if (/frequency_penalty/i.test(errMsg) && 'frequency_penalty' in payload) {
+        stripFrequencyPenalty = true;
+        const next = { ...payload };
+        delete next.frequency_penalty;
+        payload = next;
+        stripped = true;
       }
       if (!stripped) break;
       result = await postChat(payload);
@@ -1187,6 +1204,7 @@ async function callDoubaoChatJson({
 
     const choice = result.json?.choices?.[0];
     const finishReason = String(choice?.finish_reason || '').toLowerCase();
+    lastFinishReason = finishReason;
     const content = choice?.message?.content;
     const textContent = Array.isArray(content)
       ? content.map((part) => (typeof part === 'string' ? part : part?.text || '')).join('\n')
@@ -1194,8 +1212,10 @@ async function callDoubaoChatJson({
 
     try {
       const parsedJson = parseJsonFromChatText(textContent);
-      if (finishReason === 'length' && attempt === 0) {
-        console.warn(`[doubao] Chat output hit length limit (${effectiveMaxTokens}), retrying with larger max_tokens`);
+      if (finishReason === 'length' && attempt < 2) {
+        console.warn(
+          `[doubao] Chat output hit length limit (${effectiveMaxTokens}) on attempt ${attempt + 1}, retrying`
+        );
         continue;
       }
       return {
@@ -1204,14 +1224,30 @@ async function callDoubaoChatJson({
       };
     } catch (err) {
       lastJsonErr = err;
-      if (attempt === 0 && (err?.isJsonParseError || finishReason === 'length')) {
-        console.warn(`[doubao] Retrying chat JSON request after parse failure (finish_reason=${finishReason || 'unknown'})`);
+      if (attempt < 2 && (err?.isJsonParseError || finishReason === 'length')) {
+        console.warn(
+          `[doubao] Retrying chat JSON request (attempt ${attempt + 1}/3, finish_reason=${finishReason || 'unknown'}, length=${textContent.length})`
+        );
         continue;
+      }
+      if (finishReason === 'length') {
+        const truncErr = new Error(
+          '视觉模型输出超长被截断（可能触发了模型复读或单批文案过多），请点击重试或减少单批图片数量'
+        );
+        truncErr.isJsonParseError = true;
+        throw truncErr;
       }
       throw err;
     }
   }
 
+  if (lastFinishReason === 'length') {
+    const truncErr = new Error(
+      '视觉模型输出超长被截断（可能触发了模型复读或单批文案过多），请点击重试或减少单批图片数量'
+    );
+    truncErr.isJsonParseError = true;
+    throw truncErr;
+  }
   throw lastJsonErr || new Error('视觉模型返回 JSON 解析失败');
 }
 
@@ -1343,8 +1379,52 @@ export async function extractTextsWithDoubao({
 }
 
 /**
+ * Partition translation items into bounded chunks so a large multi-image batch
+ * never overflows the chat completion token limit. Headlines and subtitles are
+ * placed first so cross-image titles stay grouped together in multi-image mode.
+ */
+export function chunkItemsForTranslation(items, maxItems = 36, maxChars = 2400) {
+  const list = Array.isArray(items) ? items : [];
+  if (list.length === 0) return [];
+  const itemCost = (it) => String(it?.text || '').length + String(it?.hint || '').length;
+  const totalChars = list.reduce((sum, it) => sum + itemCost(it), 0);
+  if (list.length <= maxItems && totalChars <= maxChars) {
+    return [list];
+  }
+
+  const ordered = [
+    ...list.filter((it) => it?.role === 'headline' || it?.role === 'subtitle'),
+    ...list.filter((it) => it?.role !== 'headline' && it?.role !== 'subtitle'),
+  ];
+
+  const chunks = [];
+  let current = [];
+  let currentChars = 0;
+
+  for (const item of ordered) {
+    const cost = itemCost(item);
+    if (
+      current.length > 0 &&
+      (current.length >= maxItems || currentChars + cost > maxChars)
+    ) {
+      chunks.push(current);
+      current = [];
+      currentChars = 0;
+    }
+    current.push(item);
+    currentChars += cost;
+  }
+
+  if (current.length > 0) {
+    chunks.push(current);
+  }
+
+  return chunks;
+}
+
+/**
  * Batch translate all extracted text items into multiple target languages.
- * Automatically chunks targetLanguages into groups of 5 to avoid JSON output truncation.
+ * Automatically chunks both items and targetLanguages to avoid JSON output truncation.
  */
 export async function translateTextsWithDoubao({
   apiKey,
@@ -1364,19 +1444,28 @@ export async function translateTextsWithDoubao({
     return { translations: {}, model: visionModel || '' };
   }
 
-  const chunkSize = Math.max(1, Math.min(6, Math.floor(72 / Math.max(1, cleanItems.length))));
-  const chunks = [];
-  for (let i = 0; i < cleanLangs.length; i += chunkSize) {
-    chunks.push(cleanLangs.slice(i, i + chunkSize));
+  const itemChunks = chunkItemsForTranslation(cleanItems);
+  const tasks = [];
+  for (const itemChunk of itemChunks) {
+    const langChunkSize = Math.max(
+      1,
+      Math.min(6, Math.floor(48 / Math.max(1, itemChunk.length)))
+    );
+    for (let i = 0; i < cleanLangs.length; i += langChunkSize) {
+      tasks.push({
+        itemChunk,
+        langChunk: cleanLangs.slice(i, i + langChunkSize),
+      });
+    }
   }
 
   const mergedTranslations = {};
   let usedModel = visionModel || '';
 
-  const chunkResults = await runWithBoundedConcurrency(chunks, 5, async (langChunk) => {
+  const chunkResults = await runWithBoundedConcurrency(tasks, 5, async (task) => {
     const prompt = buildTranslateTextsPrompt({
-      items: cleanItems,
-      targetLanguages: langChunk,
+      items: task.itemChunk,
+      targetLanguages: task.langChunk,
       customPrompt,
       appContext,
       multiImageMode: Boolean(multiImageMode),

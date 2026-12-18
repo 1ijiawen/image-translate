@@ -529,7 +529,8 @@ export function buildExtractTextsPrompt() {
    - \`textAlign\`：该标题在原图中的对齐方式："left" | "center" | "right"。
    - \`decorated\`：原图标题是否使用彩色高亮胶囊/底色块/描边/渐变/阴影/内嵌图标等非纯色文字效果（true/false）。
    - 即使该标题保留原文（keepOriginal=true）也要返回 bbox / textColor / textAlign / decorated。
-6. **JSON 转义规范（极其重要）**：所有字符串值（appContext / text / reason）内部若需引用词语，优先使用「」替代英文双引号；若原文确实含英文双引号（"）或换行，必须严格转义为 \\" 与 \\n，严禁输出未转义的英文双引号。`;
+   - 除 \`headline\` 外，其他角色不要输出 \`bbox\`、\`textColor\`、\`textAlign\`、\`decorated\` 字段（仅 \`subtitle\` 可选返回 \`textAlign\`）；\`reason\` 尽量简短（不超过 20 个汉字），保持 JSON 紧凑。
+6. **JSON 转义规范（极其重要）**：所有字符串值（appContext / text / reason）内部若需引用词语，优先使用「」替代英文双引号；若原文确实含英文双引号（"）或换行，必须严格转义为 \\" 与 \\n，严禁输出未转义的英文双引号。严禁重复输出相同条目或循环复读文本。`;
 }
 
 export function buildTranslateTextsPrompt({

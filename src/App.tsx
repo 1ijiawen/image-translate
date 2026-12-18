@@ -934,7 +934,8 @@ export function App() {
       itemsToRun: TranslationResultItem[],
       allowInteractiveReview = false,
       customPromptOverride?: string,
-      forceInteractiveReview = false
+      forceInteractiveReview = false,
+      failedSourcesOut?: Map<string, string>
     ): Promise<Map<string, LockedTranslationPlan> | null> => {
       const plans = new Map<string, LockedTranslationPlan>();
       if (!effectiveVisionModel || itemsToRun.length === 0) return plans;
@@ -971,6 +972,7 @@ export function App() {
       const EXTRACT_CONCURRENCY = 4;
       let nextExtractIdx = 0;
       let extractedDoneCount = 0;
+      const sourceErrors = new Map<string, string>();
       setProgressText(`正在识别图文案 0/${sourceList.length}`);
 
       const extractWorker = async () => {
@@ -978,31 +980,39 @@ export function App() {
           const idx = nextExtractIdx++;
           const src = sourceList[idx];
           const cacheKey = `${effectiveVisionModel}::${src.id}`;
-          let extraction = extractionCacheRef.current.get(cacheKey);
-          if (!extraction) {
-            const compressedForExtract = await createQcInspectionDataUri(src.dataUri, 1280);
-            const res = await fetch('/api/extract-texts', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                apiKey: settings.apiKey,
-                baseUrl: settings.baseUrl,
-                visionModel: effectiveVisionModel,
-                imageDataUri: compressedForExtract,
-              }),
-            });
-            const parsed = await res.json().catch(() => ({}));
-            if (!res.ok) {
-              throw new Error(parsed?.error || `图片文案提取失败 (${res.status})`);
+          try {
+            let extraction = extractionCacheRef.current.get(cacheKey);
+            if (!extraction) {
+              const compressedForExtract = await createQcInspectionDataUri(src.dataUri, 1280);
+              const res = await fetch('/api/extract-texts', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  apiKey: settings.apiKey,
+                  baseUrl: settings.baseUrl,
+                  visionModel: effectiveVisionModel,
+                  imageDataUri: compressedForExtract,
+                }),
+              });
+              const parsed = await res.json().catch(() => ({}));
+              if (!res.ok) {
+                throw new Error(parsed?.error || `图片文案提取失败 (${res.status})`);
+              }
+              extraction = {
+                appContext: String(parsed?.appContext || ''),
+                textItems: Array.isArray(parsed?.textItems) ? parsed.textItems : [],
+                model: parsed?.model,
+              };
+              extractionCacheRef.current.set(cacheKey, extraction);
             }
-            extraction = {
-              appContext: String(parsed?.appContext || ''),
-              textItems: Array.isArray(parsed?.textItems) ? parsed.textItems : [],
-              model: parsed?.model,
-            };
-            extractionCacheRef.current.set(cacheKey, extraction);
+            extractionsBySource[src.id] = extraction;
+          } catch (err) {
+            if (sourceList.length === 1) throw err;
+            sourceErrors.set(
+              src.id,
+              err instanceof Error ? err.message : '图片文案提取失败'
+            );
           }
-          extractionsBySource[src.id] = extraction;
           extractedDoneCount++;
           setProgressText(`正在识别图文案 ${extractedDoneCount}/${sourceList.length}`);
         }
@@ -1015,6 +1025,23 @@ export function App() {
         )
       );
 
+      if (sourceErrors.size === sourceList.length) {
+        throw new Error(sourceErrors.values().next().value || '图片文案提取失败');
+      }
+
+      const activeSourceList = sourceList.filter((src) => !sourceErrors.has(src.id));
+      if (sourceErrors.size > 0) {
+        if (failedSourcesOut) {
+          for (const [srcId, errMsg] of sourceErrors.entries()) {
+            failedSourcesOut.set(srcId, errMsg);
+          }
+        }
+        showToast(
+          `有 ${sourceErrors.size} 张原图识图失败，其余 ${activeSourceList.length} 张继续处理`,
+          'error'
+        );
+      }
+
       // Phase 2: Context-aware, batch-balanced idiomatic translation across all target languages
       const textItemsToTranslate: Array<{
         id: string;
@@ -1024,7 +1051,7 @@ export function App() {
         hint?: string;
       }> = [];
 
-      for (const src of sourceList) {
+      for (const src of activeSourceList) {
         const ext = extractionsBySource[src.id];
         for (const item of ext?.textItems || []) {
           if (!item.keepOriginal) {
@@ -1042,7 +1069,7 @@ export function App() {
       const trContextKey = `${effectiveVisionModel}::${effectiveCustomPrompt.trim()}`;
       const mergedAppContext = Array.from(
         new Set(
-          sourceList
+          activeSourceList
             .map((src) => extractionsBySource[src.id]?.appContext || '')
             .filter(Boolean)
         )
@@ -1128,7 +1155,7 @@ export function App() {
         }>((resolve) => {
           setCopyReviewDialog({
             session: {
-              sources: sourceList,
+              sources: activeSourceList,
               languages: languageList,
               extractionsBySource,
               translationsByLang,
@@ -1138,7 +1165,7 @@ export function App() {
               try {
                 // 只挑出当前这一行文案重译：包括 VLM 原本标为保留原文的行（用户可能想改写它）。
                 let sourceItem: ExtractedTextItem | undefined;
-                for (const src of sourceList) {
+                for (const src of activeSourceList) {
                   const found = (extractionsBySource[src.id]?.textItems || []).find(
                     (it) => `${src.id}::${it.id}` === itemKey
                   );
@@ -1180,7 +1207,7 @@ export function App() {
         return reviewResult.plans;
       }
 
-      for (const src of sourceList) {
+      for (const src of activeSourceList) {
         const ext = extractionsBySource[src.id];
         const items = ext?.textItems || [];
         for (const lang of languageList) {
@@ -1891,6 +1918,7 @@ export function App() {
 
       let lockedPlans: Map<string, LockedTranslationPlan> | null = null;
       const lockedPlansByItemId = new Map<string, LockedTranslationPlan>();
+      const preFailedByItemId = new Map<string, string>();
       const resolveLockedPlanForItem = (it: TranslationResultItem) =>
         useItemSnapshot
           ? lockedPlansByItemId.get(it.id)
@@ -1908,19 +1936,52 @@ export function App() {
             }
             lockedPlans = new Map<string, LockedTranslationPlan>();
             for (const [promptSnap, groupItems] of groups.entries()) {
-              const groupPlans = await prepareSmartLockedPlans(groupItems, false, promptSnap);
-              if (groupPlans) {
-                for (const it of groupItems) {
-                  const plan = groupPlans.get(`${it.sourceImageId}::${it.language.code}`);
-                  if (plan) {
-                    lockedPlansByItemId.set(it.id, plan);
-                    lockedPlans.set(`${it.sourceImageId}::${it.language.code}`, plan);
+              const groupFailedSources = new Map<string, string>();
+              try {
+                const groupPlans = await prepareSmartLockedPlans(
+                  groupItems,
+                  false,
+                  promptSnap,
+                  false,
+                  groupFailedSources
+                );
+                if (groupPlans) {
+                  for (const it of groupItems) {
+                    const srcErr = groupFailedSources.get(it.sourceImageId);
+                    if (srcErr) {
+                      preFailedByItemId.set(it.id, srcErr);
+                      continue;
+                    }
+                    const plan = groupPlans.get(`${it.sourceImageId}::${it.language.code}`);
+                    if (plan) {
+                      lockedPlansByItemId.set(it.id, plan);
+                      lockedPlans.set(`${it.sourceImageId}::${it.language.code}`, plan);
+                    }
                   }
+                }
+              } catch (groupErr) {
+                if (groups.size <= 1) throw groupErr;
+                const msg =
+                  groupErr instanceof Error ? groupErr.message : 'VLM 文案分析失败';
+                for (const it of groupItems) {
+                  preFailedByItemId.set(it.id, msg);
                 }
               }
             }
+            if (preFailedByItemId.size === itemsToRun.length) {
+              throw new Error(
+                preFailedByItemId.values().next().value || 'VLM 文案分析失败'
+              );
+            }
           } else {
-            lockedPlans = await prepareSmartLockedPlans(itemsToRun, progressVerb === '正在生成');
+            const failedSources = new Map<string, string>();
+            lockedPlans = await prepareSmartLockedPlans(
+              itemsToRun,
+              progressVerb === '正在生成',
+              undefined,
+              false,
+              failedSources
+            );
             if (lockedPlans === null) {
               // User cancelled in CopyReviewModal before rendering: remove newly queued items cleanly
               const queuedIdSet = new Set(itemsToRun.map((it) => it.id));
@@ -1928,6 +1989,12 @@ export function App() {
               setIsGenerating(false);
               setProgressText('');
               return [];
+            }
+            for (const it of itemsToRun) {
+              const srcErr = failedSources.get(it.sourceImageId);
+              if (srcErr) {
+                preFailedByItemId.set(it.id, srcErr);
+              }
             }
           }
         }
@@ -1947,14 +2014,38 @@ export function App() {
         return failedBatch;
       }
 
+      const preFailedItems: TranslationResultItem[] = [];
+      const runnableEntries: Array<{ item: TranslationResultItem; idx: number }> = [];
+      const finishedItems: TranslationResultItem[] = new Array(itemsToRun.length);
+      itemsToRun.forEach((it, idx) => {
+        const preErr = preFailedByItemId.get(it.id);
+        if (preErr) {
+          const failedItem: TranslationResultItem = {
+            ...it,
+            status: 'error',
+            error: preErr,
+          };
+          preFailedItems.push(failedItem);
+          finishedItems[idx] = failedItem;
+        } else {
+          runnableEntries.push({ item: it, idx });
+        }
+      });
+      const runnableItems = runnableEntries.map((entry) => entry.item);
+
+      if (preFailedItems.length > 0) {
+        const preFailedMap = new Map(preFailedItems.map((f) => [f.id, f]));
+        commitResults((prev) => prev.map((r) => preFailedMap.get(r.id) || r));
+      }
+
       // Compute the deterministic, per-language shared title typography before rendering.
       // If fonts / geometry are unavailable the affected cards silently stay on the normal
       // Seedream title path (no regression).
       const titleOverlayByItemId = new Map<string, TitleOverlayPlan>();
-      if (shouldUseProgrammaticTitles) {
+      if (shouldUseProgrammaticTitles && runnableItems.length > 0) {
         try {
-          setProgressText(`正在排布统一标题 0/${itemsToRun.length}`);
-          const planned = await planTitleOverlaysForItems(itemsToRun, resolveLockedPlanForItem);
+          setProgressText(`正在排布统一标题 0/${runnableItems.length}`);
+          const planned = await planTitleOverlaysForItems(runnableItems, resolveLockedPlanForItem);
           for (const [key, plan] of planned) titleOverlayByItemId.set(key, plan);
         } catch (overlayErr) {
           console.warn(
@@ -1976,11 +2067,10 @@ export function App() {
         saveSourceBlobs
       );
 
-      setProgressText(`${progressVerb} 0/${itemsToRun.length}`);
+      setProgressText(`${progressVerb} 0/${runnableItems.length}`);
       const concurrency = Math.max(1, Math.min(4, settings.concurrency || 4));
       const shouldRunQc = autoQcAfterRender && Boolean(effectiveVisionModel);
       let nextIndex = 0;
-      const finishedItems: TranslationResultItem[] = new Array(itemsToRun.length);
       let persistChain = Promise.resolve();
       let taskSnapshotForBgQc: TranslationResultItem[] = resultsRef.current.slice();
 
@@ -2046,9 +2136,10 @@ export function App() {
       };
 
       const worker = async () => {
-        while (nextIndex < itemsToRun.length) {
-          const currentIdx = nextIndex++;
-          const item = itemsToRun[currentIdx];
+        while (nextIndex < runnableEntries.length) {
+          const entry = runnableEntries[nextIndex++];
+          const currentIdx = entry.idx;
+          const item = entry.item;
           const plan = resolveLockedPlanForItem(item);
           const promptOverride = useItemSnapshot ? (item.customPrompt ?? '') : undefined;
           const titleOverlayPlan = titleOverlayByItemId.get(item.id);
@@ -2073,7 +2164,7 @@ export function App() {
           finishedItems[currentIdx] = done;
           taskSnapshotForBgQc = taskSnapshotForBgQc.map((r) => (r.id === done.id ? done : r));
           completedCount++;
-          setProgressText(`${progressVerb} ${completedCount}/${itemsToRun.length}`);
+          setProgressText(`${progressVerb} ${completedCount}/${runnableEntries.length}`);
 
           persistChain = persistChain.then(() =>
             persistSingleResult(
@@ -2095,7 +2186,7 @@ export function App() {
       };
 
       await Promise.all(
-        Array.from({ length: Math.min(concurrency, itemsToRun.length) }, () => worker())
+        Array.from({ length: Math.min(concurrency, runnableEntries.length) }, () => worker())
       );
       await persistChain;
       generationAllDone = true;
