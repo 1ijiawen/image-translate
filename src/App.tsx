@@ -52,7 +52,6 @@ import {
 } from './utils/imageResize';
 import {
   DEFAULT_TITLE_FONT_WEIGHT,
-  normalizeTitleFontWeight,
   planTitleOverlays,
   renderTitleOverlayOnImage,
   type TitleLayoutEntry,
@@ -2504,10 +2503,7 @@ export function App() {
       let titleOverlayPlan: TitleOverlayPlan | undefined;
       if (overlayEnabledForRetry && plan) {
         try {
-          const retryWeight = item.titleStyle?.fontWeight
-            ? normalizeTitleFontWeight(item.titleStyle.fontWeight)
-            : titleFontWeight;
-          const overlayMap = await planTitleOverlaysForItems([item], () => plan, retryWeight);
+          const overlayMap = await planTitleOverlaysForItems([item], () => plan, titleFontWeight);
           titleOverlayPlan = overlayMap.get(item.id);
         } catch (overlayErr) {
           console.warn('[titleOverlay] 重试时标题排版预计算失败，回退到提示词驱动标题', overlayErr);

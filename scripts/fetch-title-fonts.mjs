@@ -9,6 +9,7 @@ import path from 'node:path';
 
 const OUT_DIR = path.resolve('public/fonts/title');
 const CSS_OUT = path.join(OUT_DIR, 'title-fonts.css');
+const FONT_ASSET_VERSION = 'vf-600-900';
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36';
 
@@ -84,7 +85,7 @@ for (const family of FAMILIES) {
   await Promise.all(Array.from({ length: Math.min(8, urls.length) }, () => worker()));
 
   for (const [remote, localName] of remoteByLocal) {
-    css = css.split(remote).join(`/fonts/title/${localName}`);
+    css = css.split(remote).join(`/fonts/title/${localName}?v=${FONT_ASSET_VERSION}`);
   }
   cssParts.push(css.trim());
   console.log(`${family}: ${urls.length} subsets`);

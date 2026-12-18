@@ -85,7 +85,7 @@ function fontSpec(
   px: number,
   weight: TitleFontWeight = DEFAULT_TITLE_FONT_WEIGHT
 ): string {
-  return `${weight} ${px}px "${family}", "Noto Sans", sans-serif`;
+  return `normal ${weight} ${px}px "${family}", "Noto Sans", sans-serif`;
 }
 
 function measureWidthAt1000(
