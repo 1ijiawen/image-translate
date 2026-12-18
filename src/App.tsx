@@ -261,7 +261,7 @@ export function App() {
   const [autoQcAfterRender, setAutoQcAfterRender] = useState<boolean>(true);
   // Multi-image mode: render the translated headline with a deterministic, shared typography
   // overlay so every image of the same target language uses the same font / size / layout.
-  const [programmaticTitle, setProgrammaticTitle] = useState<boolean>(true);
+  const [programmaticTitle, setProgrammaticTitle] = useState<boolean>(false);
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
   const [cardEditConfig, setCardEditConfig] = useState<CardEditConfig | null>(null);
   const [copyReviewDialog, setCopyReviewDialog] = useState<{
@@ -827,14 +827,14 @@ export function App() {
     return pickPreferredVisionModel(visionList, remoteModels?.probed)?.id || '';
   }, [settings.visionModel, serverConfig, remoteModels]);
 
-  // The deterministic headline overlay is conditionally shown; when its conditions become
-  // true again, turn it on automatically. Manual opt-out is respected while conditions hold.
+  // The deterministic headline overlay is conditionally shown and defaults to off.
+  // Reset back to off whenever its conditions stop holding so it never silently re-enables.
   const overlayConditionsVisible =
     (cardEditConfig?.reviewCopyBeforeRender ?? reviewCopyBeforeRender) &&
     mode === 'many-to-one' &&
     sourceImages.length > 1;
   useEffect(() => {
-    if (overlayConditionsVisible) setProgrammaticTitle(true);
+    if (!overlayConditionsVisible) setProgrammaticTitle(false);
   }, [overlayConditionsVisible]);
 
   // Dynamically determine supported resolutions for the currently selected model
