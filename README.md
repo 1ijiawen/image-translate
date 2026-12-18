@@ -17,7 +17,7 @@
 - **单图 / 多图智能切换**：支持点击、拖拽、粘贴上传 `PNG / JPG / WEBP`；粘贴支持单张或多张位图/截图。新工作区粘贴 1 张进入单图模式、≥2 张自动进入多图批量模式；已有源图且尚未生成时，后续粘贴（单张或多张）会自动追加到多图队列。
 - **36 种出海语种与自定义预设**：单批最多选 20 种语种，支持自定义语言组合预设；**「补充要求」** 支持自由文本输入与 `500` 字上限统计。
 - **补充要求快捷增强**：在「补充要求」下方提供「标题规范 / 文案简短 / 品牌词保留 / 全部文案都翻译」预设，点击即可追加到提示词（可叠加、再次点击取消，不会覆盖手写内容）；预设与手写要求都会注入翻译与重绘提示词，并统一按 500 字上限统计。
-- **多图标题确定性叠加（默认关闭，按需开启）**：仅当多图模式且开启「生成前 VLM 锁词与核对」时显示「标题单独处理」开关，默认关闭（可按需手动开启）；单图模式或关闭 VLM 锁词时自动隐藏。开启后同一种目标语言共用一款内置 Noto Sans 900 字体、同一字号比例与行高（按该语言全部图片的标题区域共同计算，放不下时整组一起缩小），Seedream 只负责擦除原标题并重绘其余文案，最终用 Canvas 按 VLM 返回的标题 `bbox` / `textAlign` / `textColor` 精确叠加标题；原标题是几行仍保持几行。带胶囊、描边、渐变、阴影、内嵌图标等复杂样式，或缺少标题位置信息时，该图自动回退 Seedream 重绘；关闭该开关后也恢复普通提示词方案。
+- **多图标题确定性叠加（默认关闭，按需开启）**：仅当多图模式且开启「生成前 VLM 锁词与核对」时显示「标题单独处理」开关，默认关闭（可按需手动开启）；单图模式或关闭 VLM 锁词时自动隐藏。开启后同一种目标语言共用一款内置 Noto Sans 600 字体、同一字号比例与行高（按该语言全部图片的标题区域共同计算，放不下时整组一起缩小），Seedream 只负责擦除原标题并重绘其余文案，最终用 Canvas 按 VLM 返回的标题 `bbox` / `textAlign` / `textColor` 精确叠加标题；原标题是几行仍保持几行。带胶囊、描边、渐变、阴影、内嵌图标等复杂样式，或缺少标题位置信息时，该图自动回退 Seedream 重绘；关闭该开关后也恢复普通提示词方案。
 - **原图同尺寸与原格式输出**：后端优先计算合法精确 `"WIDTHxHEIGHT"`，前端默认锁定「与原图同尺寸输出（完整保留 / 居中裁切）」，导出格式自动跟随源图（PNG / JPG / WebP）。
 - **审图、AI 自动质检、置灰排除与灵活重绘**：
   - 支持原图 500% 缩放查看、译图 400% 滑块对比与提示词查看。
@@ -96,7 +96,7 @@
 
 > **多图模式标记**：前端在多图批量模式下向 `/api/translate-texts` 与 `/api/translate-image` 传递 `multiImageMode: true`。标题字体一致性与套图一致性规则只在多图模式追加。
 
-> **多图标题确定性叠加（默认关闭，按需开启）**：仅当 `multiImageMode` 为真且开启「生成前 VLM 锁词与核对」时，`ControlPanel` 显示「标题单独处理」开关，默认关闭（可按需手动开启）；单图模式或关闭 VLM 时隐藏。开启后 `src/utils/titleOverlay.ts` 按目标语言分组：同组共用一款内置 Noto Sans 900 字体、一个字号比例（取该语言整组图片都放得下的最小值，不逐张缩字号）与同一行高 1.12；整组译文先按原文行数做均衡断行（不改词），再由 Canvas 按 VLM 返回的 `bbox`、`textAlign`、`textColor` 绘制到最终成图上。前端调用 `/api/translate-image` 时附带 `programmaticHeadlineSources`；`buildLockedTranslationPrompt` 会把对应 headline 从替换清单中剔除，并追加「标题区域留空、只生成干净背景」的指令。`titleStyle` / `titleOverlayApplied` 随卡片和历史持久化，单卡重试、重新生成复用原有 `titleStyle`；标题带胶囊/描边/渐变/阴影/内嵌图标（`decorated=true` 或 `styleNote` 命中）或缺少 `bbox` 时，该图不进入叠加计划，自动回退 Seedream 提示词方案；标题字体为 SIL OFL 1.1 授权，许可证见 `public/fonts/title/OFL.txt`。
+> **多图标题确定性叠加（默认关闭，按需开启）**：仅当 `multiImageMode` 为真且开启「生成前 VLM 锁词与核对」时，`ControlPanel` 显示「标题单独处理」开关，默认关闭（可按需手动开启）；单图模式或关闭 VLM 时隐藏。开启后 `src/utils/titleOverlay.ts` 按目标语言分组：同组共用一款内置 Noto Sans 600 字体、一个字号比例（取该语言整组图片都放得下的最小值，不逐张缩字号）与同一行高 1.12；整组译文先按原文行数做均衡断行（不改词），再由 Canvas 按 VLM 返回的 `bbox`、`textAlign`、`textColor` 绘制到最终成图上。前端调用 `/api/translate-image` 时附带 `programmaticHeadlineSources`；`buildLockedTranslationPrompt` 会把对应 headline 从替换清单中剔除，并追加「标题区域留空、只生成干净背景」的指令。`titleStyle` / `titleOverlayApplied` 随卡片和历史持久化，单卡重试、重新生成复用原有 `titleStyle`；标题带胶囊/描边/渐变/阴影/内嵌图标（`decorated=true` 或 `styleNote` 命中）或缺少 `bbox` 时，该图不进入叠加计划，自动回退 Seedream 提示词方案；标题字体为 SIL OFL 1.1 授权，许可证见 `public/fonts/title/OFL.txt`。
 
 ### 可选阶段四：生成后 AI 轻量质检（`buildInspectImagePrompt` + `/api/inspect-image`）
 
@@ -112,7 +112,7 @@
 ```text
 ├── docs/PRD.md                      # 产品与技术需求文档（v2.0）
 ├── public/                          # 静态资源（品牌图标、站点图标）
-│   └── fonts/title/                 # 内置 Noto Sans 900 标题字体（woff2 分片 + title-fonts.css）
+│   └── fonts/title/                 # 内置 Noto Sans 600 标题字体（woff2 分片 + title-fonts.css）
 ├── server/
 │   ├── index.js                     # 无状态 Express 后端（纯内存转发）
 │   ├── dev.js                       # 前后端联动开发启动脚本

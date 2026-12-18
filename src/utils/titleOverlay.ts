@@ -6,7 +6,7 @@ import type {
 } from '../types';
 import { encodeCanvasByFormat } from './imageResize';
 
-const TITLE_FONT_WEIGHT = 900;
+const TITLE_FONT_WEIGHT = 600;
 const TITLE_LINE_HEIGHT_RATIO = 1.12;
 const MAX_TITLE_LINES = 4;
 const RTL_LANG_CODES = new Set(['ar', 'he', 'ur']);
@@ -458,7 +458,7 @@ export async function planTitleOverlays(
     ) {
       style = {
         ...preferred,
-        fontWeight: preferred.fontWeight || TITLE_FONT_WEIGHT,
+        fontWeight: TITLE_FONT_WEIGHT,
         lineHeightRatio: preferred.lineHeightRatio || TITLE_LINE_HEIGHT_RATIO,
         direction,
       };
