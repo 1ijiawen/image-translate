@@ -272,7 +272,8 @@ export function App() {
     }) => void;
     onRetranslateItem: (
       lang: LanguageItem,
-      itemKey: string
+      itemKey: string,
+      currentTranslation?: string
     ) => Promise<Record<string, string> | null>;
   } | null>(null);
   const extractionCacheRef = useRef<Map<string, ImageTextExtraction>>(new Map());
@@ -1077,7 +1078,11 @@ export function App() {
 
       const fetchTranslationsForLanguages = async (
         langsToFetch: LanguageItem[],
-        itemsToFetch = textItemsToTranslate
+        itemsToFetch = textItemsToTranslate,
+        options?: {
+          retranslate?: boolean;
+          previousTranslations?: Record<string, string>;
+        }
       ): Promise<Record<string, Record<string, string>>> => {
         const trRes = await fetch('/api/translate-texts', {
           method: 'POST',
@@ -1091,6 +1096,10 @@ export function App() {
             customPrompt: effectiveCustomPrompt,
             appContext: mergedAppContext,
             multiImageMode: sourceList.length > 1,
+            ...(options?.retranslate ? { retranslate: true } : {}),
+            ...(options?.previousTranslations
+              ? { previousTranslations: options.previousTranslations }
+              : {}),
           }),
         });
         const trJson = await trRes.json().catch(() => ({}));
@@ -1161,7 +1170,11 @@ export function App() {
               translationsByLang,
             },
             resolve,
-            onRetranslateItem: async (lang: LanguageItem, itemKey: string) => {
+            onRetranslateItem: async (
+              lang: LanguageItem,
+              itemKey: string,
+              currentTranslation?: string
+            ) => {
               try {
                 // 只挑出当前这一行文案重译：包括 VLM 原本标为保留原文的行（用户可能想改写它）。
                 let sourceItem: ExtractedTextItem | undefined;
@@ -1175,18 +1188,31 @@ export function App() {
                   }
                 }
                 if (!sourceItem) throw new Error('未找到要重译的这一行文案');
-                const fresh = await fetchTranslationsForLanguages([lang], [
+                const trimmedCurrent = String(currentTranslation || '').trim();
+                const fresh = await fetchTranslationsForLanguages(
+                  [lang],
+                  [
+                    {
+                      id: itemKey,
+                      role: sourceItem.role,
+                      text: sourceItem.text,
+                      lines: sourceItem.lines,
+                      hint: sourceItem.keepOriginal ? '' : sourceItem.reason,
+                    },
+                  ],
                   {
-                    id: itemKey,
-                    role: sourceItem.role,
-                    text: sourceItem.text,
-                    lines: sourceItem.lines,
-                    hint: sourceItem.reason,
-                  },
-                ]);
+                    retranslate: true,
+                    ...(trimmedCurrent
+                      ? { previousTranslations: { [itemKey]: trimmedCurrent } }
+                      : {}),
+                  }
+                );
                 const freshMap = fresh[lang.code] || {};
                 const translated = String(freshMap[itemKey] || '').trim();
                 if (!translated) throw new Error('模型未返回这一行的译文');
+                if (trimmedCurrent && translated === trimmedCurrent) {
+                  showToast('模型返回了与当前相同的译文，可再试一次或手动修改', 'info');
+                }
                 const langCacheKey = `${trContextKey}::${lang.code}`;
                 const prevCached = translationCacheRef.current.get(langCacheKey) || {};
                 const updatedMap = { ...prevCached, [itemKey]: translated };

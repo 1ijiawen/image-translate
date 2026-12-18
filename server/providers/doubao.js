@@ -1103,6 +1103,7 @@ async function callDoubaoChatJson({
   messages,
   maxTokens = 2400,
   timeoutMs = 60000,
+  initialTemperature = 0.1,
 }) {
   if (!apiKey) {
     throw new Error('未配置火山方舟 API Key，请先在右上角「设置」中填入 ARK API Key。');
@@ -1150,7 +1151,12 @@ async function callDoubaoChatJson({
         : attempt === 1
           ? Math.min(8192, Math.max(maxTokens * 2, 4096))
           : 8192;
-    const temperature = attempt === 0 ? 0.1 : attempt === 1 ? 0.25 : 0.4;
+    const temperature =
+      attempt === 0
+        ? initialTemperature
+        : attempt === 1
+          ? Math.max(0.25, initialTemperature)
+          : Math.max(0.4, initialTemperature);
     const frequencyPenalty = attempt === 0 ? undefined : attempt === 1 ? 0.2 : 0.4;
     let payload = {
       model: resolvedModel,
@@ -1435,6 +1441,8 @@ export async function translateTextsWithDoubao({
   customPrompt = '',
   appContext = '',
   multiImageMode = false,
+  retranslate = false,
+  previousTranslations = null,
 }) {
   const cleanItems = (Array.isArray(items) ? items : []).filter((it) => it && it.id && it.text);
   const cleanLangs = (Array.isArray(targetLanguages) ? targetLanguages : []).filter(
@@ -1469,6 +1477,8 @@ export async function translateTextsWithDoubao({
       customPrompt,
       appContext,
       multiImageMode: Boolean(multiImageMode),
+      retranslate: Boolean(retranslate),
+      previousTranslations,
     });
     const { json, model } = await callDoubaoChatJson({
       apiKey,
@@ -1477,6 +1487,7 @@ export async function translateTextsWithDoubao({
       messages: [{ role: 'user', content: prompt }],
       maxTokens: 4096,
       timeoutMs: 60000,
+      initialTemperature: retranslate ? 0.65 : 0.1,
     });
     usedModel = model || usedModel;
     return json?.translations && typeof json.translations === 'object' ? json.translations : {};

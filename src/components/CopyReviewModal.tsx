@@ -28,7 +28,8 @@ interface CopyReviewModalProps {
   /** 只重新翻译某一行（itemKey = `${sourceId}::${itemId}`）的当前语种译文。 */
   onRetranslateItem?: (
     lang: LanguageItem,
-    itemKey: string
+    itemKey: string,
+    currentTranslation?: string
   ) => Promise<Record<string, string> | null>;
   /** 「标题单独处理」已开启时，高亮主标题行，提醒用户该译文将用于程序化标题叠加。 */
   emphasizeHeadline?: boolean;
@@ -45,16 +46,31 @@ export const CopyReviewModal: React.FC<CopyReviewModalProps> = ({
   const [activeSourceId, setActiveSourceId] = useState<string>('');
   const [translations, setTranslations] = useState<Record<string, Record<string, string>>>({});
   const [retranslatingItemKey, setRetranslatingItemKey] = useState<string | null>(null);
+  const [recentlyUpdatedItemKey, setRecentlyUpdatedItemKey] = useState<string | null>(null);
   const [inspectedImage, setInspectedImage] = useState<UploadedImage | null>(null);
+  const highlightTimerRef = useRef<number | null>(null);
 
   const latestDraftRef = useRef<CopyReviewDraft>({ translationsByLang: {} });
   latestDraftRef.current = { translationsByLang: translations };
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!session) return;
     setActiveLangCode(session.languages[0]?.code || '');
     setActiveSourceId(session.sources[0]?.id || '');
     setRetranslatingItemKey(null);
+    setRecentlyUpdatedItemKey(null);
+    if (highlightTimerRef.current !== null) {
+      window.clearTimeout(highlightTimerRef.current);
+      highlightTimerRef.current = null;
+    }
     setInspectedImage(null);
     const clonedTr: Record<string, Record<string, string>> = {};
     for (const [langCode, map] of Object.entries(session.translationsByLang)) {
@@ -107,9 +123,10 @@ export const CopyReviewModal: React.FC<CopyReviewModalProps> = ({
   const handleRetranslateItem = async (itemKey: string) => {
     if (!onRetranslateItem || !currentLang || retranslatingItemKey) return;
     const lang = currentLang;
+    const prevValue = String(translations[lang.code]?.[itemKey] || '').trim();
     setRetranslatingItemKey(itemKey);
     try {
-      const freshMap = await onRetranslateItem(lang, itemKey);
+      const freshMap = await onRetranslateItem(lang, itemKey, prevValue);
       const freshValue = freshMap?.[itemKey];
       if (typeof freshValue === 'string') {
         setTranslations((prev) => {
@@ -118,6 +135,16 @@ export const CopyReviewModal: React.FC<CopyReviewModalProps> = ({
             [lang.code]: { ...(prev[lang.code] || {}), [itemKey]: freshValue },
           };
         });
+        if (freshValue.trim() !== prevValue) {
+          setRecentlyUpdatedItemKey(itemKey);
+          if (highlightTimerRef.current !== null) {
+            window.clearTimeout(highlightTimerRef.current);
+          }
+          highlightTimerRef.current = window.setTimeout(() => {
+            setRecentlyUpdatedItemKey(null);
+            highlightTimerRef.current = null;
+          }, 1400);
+        }
       }
     } finally {
       setRetranslatingItemKey(null);
@@ -390,10 +417,12 @@ export const CopyReviewModal: React.FC<CopyReviewModalProps> = ({
                                     }));
                                   }}
                                   placeholder={`输入 ${currentLang?.name || ''} 译文...`}
-                                  className={`block w-full rounded-lg bg-white border px-3 py-[7px] leading-[20px] focus:outline-none focus:border-[#078463] focus:ring-2 focus:ring-[#078463]/10 resize-y ${
-                                    isEmphasizedHeadline
-                                      ? 'border-[#4ACBA4] bg-[#FCFFFD] text-[13px] font-medium text-[#0E3A2F]'
-                                      : 'border-[#DFECEA] text-[12.5px] text-[#142B2B]'
+                                  className={`block w-full rounded-lg border px-3 py-[7px] leading-[20px] transition-colors focus:outline-none focus:border-[#078463] focus:ring-2 focus:ring-[#078463]/10 resize-y ${
+                                    recentlyUpdatedItemKey === itemKey
+                                      ? 'border-[#10b981] ring-2 ring-[#10b981]/25 bg-[#F1FCF7] text-[12.5px] text-[#0E3A2F]'
+                                      : isEmphasizedHeadline
+                                        ? 'border-[#4ACBA4] bg-[#FCFFFD] text-[13px] font-medium text-[#0E3A2F]'
+                                        : 'border-[#DFECEA] bg-white text-[12.5px] text-[#142B2B]'
                                   }`}
                                 />
                               ) : (
@@ -412,10 +441,12 @@ export const CopyReviewModal: React.FC<CopyReviewModalProps> = ({
                                     }));
                                   }}
                                   placeholder={`输入 ${currentLang?.name || ''} 译文...`}
-                                  className={`w-full h-9 rounded-lg bg-white border px-3 leading-[20px] focus:outline-none focus:border-[#078463] focus:ring-2 focus:ring-[#078463]/10 ${
-                                    isEmphasizedHeadline
-                                      ? 'border-[#4ACBA4] bg-[#FCFFFD] text-[13px] font-medium text-[#0E3A2F]'
-                                      : 'border-[#DFECEA] text-[12.5px] text-[#142B2B]'
+                                  className={`w-full h-9 rounded-lg border px-3 leading-[20px] transition-colors focus:outline-none focus:border-[#078463] focus:ring-2 focus:ring-[#078463]/10 ${
+                                    recentlyUpdatedItemKey === itemKey
+                                      ? 'border-[#10b981] ring-2 ring-[#10b981]/25 bg-[#F1FCF7] text-[12.5px] text-[#0E3A2F]'
+                                      : isEmphasizedHeadline
+                                        ? 'border-[#4ACBA4] bg-[#FCFFFD] text-[13px] font-medium text-[#0E3A2F]'
+                                        : 'border-[#DFECEA] bg-white text-[12.5px] text-[#142B2B]'
                                   }`}
                                 />
                               )}

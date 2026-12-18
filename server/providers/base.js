@@ -539,6 +539,8 @@ export function buildTranslateTextsPrompt({
   customPrompt,
   appContext = '',
   multiImageMode = false,
+  retranslate = false,
+  previousTranslations = null,
 }) {
   const trimmedCustom = String(customPrompt || '').trim();
   const trimmedContext = String(appContext || '').trim();
@@ -548,17 +550,46 @@ export function buildTranslateTextsPrompt({
     return `- "${meta.code}": ${meta.langLabel}`;
   });
 
-  const itemSpecs = (Array.isArray(items) ? items : []).map((it) => ({
-    id: it.id,
-    role: it.role || 'other',
-    text: it.text,
-    lines: it.lines || 1,
-    hint: it.hint || '',
-  }));
+  const itemSpecs = (Array.isArray(items) ? items : []).map((it) => {
+    const prevRaw =
+      retranslate && previousTranslations && typeof previousTranslations === 'object'
+        ? previousTranslations[it.id]
+        : undefined;
+    const prevTrimmed = typeof prevRaw === 'string' ? prevRaw.trim() : '';
+    return {
+      id: it.id,
+      role: it.role || 'other',
+      text: it.text,
+      lines: it.lines || 1,
+      hint: it.hint || '',
+      ...(prevTrimmed ? { previousTranslation: prevTrimmed } : {}),
+    };
+  });
 
   const extraRules = [];
   if (trimmedCustom) {
     extraRules.push(`- 最高优先级用户要求：${trimmedCustom}`);
+  }
+  if (retranslate) {
+    const withPrev = itemSpecs.filter(
+      (it) => typeof it.previousTranslation === 'string' && it.previousTranslation
+    );
+    if (
+      withPrev.length > 0 &&
+      withPrev.every((it) => it.previousTranslation === String(it.text || '').trim())
+    ) {
+      extraRules.push(
+        '- 单条重译要求：用户明确要求将本条文案翻译为目标语言，请直接给出自然地道的目标语言译文，不要照抄原文返回。'
+      );
+    } else if (withPrev.length > 0) {
+      extraRules.push(
+        '- 单条重译要求：用户对 previousTranslation 中的现有译文不满意，请换一种更地道、自然且措辞不同的替代译法，不要原样重复 previousTranslation，也不要照抄原文。'
+      );
+    } else {
+      extraRules.push(
+        '- 单条重译要求：请重新给出一条自然地道的目标语言译文，不要照抄原文。'
+      );
+    }
   }
 
   const multiImageModeNotice = multiImageMode

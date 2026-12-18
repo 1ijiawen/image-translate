@@ -349,6 +349,8 @@ app.post('/api/translate-texts', async (req, res) => {
       customPrompt = '',
       appContext = '',
       multiImageMode = false,
+      retranslate = false,
+      previousTranslations = null,
     } = req.body || {};
 
     const creds = resolveCredentials(apiKey, baseUrl);
@@ -369,6 +371,8 @@ app.post('/api/translate-texts', async (req, res) => {
       customPrompt,
       appContext,
       multiImageMode,
+      retranslate: Boolean(retranslate),
+      previousTranslations,
     });
 
     res.json({
