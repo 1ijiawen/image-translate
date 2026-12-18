@@ -19,10 +19,12 @@ import type {
   LanguagePreset,
   RemoteModelItem,
   ResolutionTier,
+  TitleFontWeight,
   TranslationMode,
   TranslationResultItem,
   UploadedImage,
 } from '../types';
+import { TITLE_FONT_WEIGHT_OPTIONS } from '../utils/titleOverlay';
 import {
   inferImageFormatFromSource,
   type SizeFitMode,
@@ -85,6 +87,8 @@ interface ControlPanelProps {
   onAutoQcAfterRenderChange: (val: boolean) => void;
   programmaticTitle: boolean;
   onProgrammaticTitleChange: (val: boolean) => void;
+  titleFontWeight: TitleFontWeight;
+  onTitleFontWeightChange: (val: TitleFontWeight) => void;
   matchSourceSize: boolean;
   onMatchSourceSizeChange: (val: boolean) => void;
   sizeFitMode: SizeFitMode;
@@ -245,6 +249,8 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
   onAutoQcAfterRenderChange,
   programmaticTitle,
   onProgrammaticTitleChange,
+  titleFontWeight,
+  onTitleFontWeightChange,
   matchSourceSize,
   onMatchSourceSizeChange,
   sizeFitMode,
@@ -1536,39 +1542,71 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
             </div>
 
             {isManyToOne && sourceImages.length > 1 && effectiveReviewCopy && (
-              <div className="ml-1 pl-3 border-l-2 border-[#A9E7D0] flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1">
-                    <span className="text-[12px] font-medium text-[#142B2B]">
-                      标题单独处理
-                    </span>
-                    <HelpTooltip
-                      text={TITLE_OVERLAY_HELP_TEXT}
-                      label="查看「标题单独处理」功能说明"
-                    />
+              <div className="ml-1 pl-3 border-l-2 border-[#A9E7D0] space-y-2">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1">
+                      <span className="text-[12px] font-medium text-[#142B2B]">
+                        标题单独处理
+                      </span>
+                      <HelpTooltip
+                        text={TITLE_OVERLAY_HELP_TEXT}
+                        label="查看「标题单独处理」功能说明"
+                      />
+                    </div>
+                    <div className="text-[11px] text-[#3F605C] mt-0.5 leading-snug">
+                      同语种共用一款字体与一个字号
+                    </div>
                   </div>
-                  <div className="text-[11px] text-[#3F605C] mt-0.5 leading-snug">
-                    同语种共用一款字体与一个字号
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={programmaticTitle}
-                  aria-label="标题单独处理"
-                  onClick={() => onProgrammaticTitleChange(!programmaticTitle)}
-                  className={`relative inline-flex h-5 w-9 shrink-0 rounded-full border-2 border-transparent transition-colors cursor-pointer ${
-                    programmaticTitle
-                      ? 'bg-gradient-to-r from-emerald-400 to-emerald-500 shadow-[0_3px_8px_-4px_rgba(16,185,129,0.55)]'
-                      : 'bg-[#C4DBD5]'
-                  }`}
-                >
-                  <span
-                    className={`pointer-events-none inline-block h-4 w-4 rounded-full bg-white shadow-xs transform transition-transform ${
-                      programmaticTitle ? 'translate-x-4' : 'translate-x-0'
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={programmaticTitle}
+                    aria-label="标题单独处理"
+                    onClick={() => onProgrammaticTitleChange(!programmaticTitle)}
+                    className={`relative inline-flex h-5 w-9 shrink-0 rounded-full border-2 border-transparent transition-colors cursor-pointer ${
+                      programmaticTitle
+                        ? 'bg-gradient-to-r from-emerald-400 to-emerald-500 shadow-[0_3px_8px_-4px_rgba(16,185,129,0.55)]'
+                        : 'bg-[#C4DBD5]'
                     }`}
-                  />
-                </button>
+                  >
+                    <span
+                      className={`pointer-events-none inline-block h-4 w-4 rounded-full bg-white shadow-xs transform transition-transform ${
+                        programmaticTitle ? 'translate-x-4' : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {programmaticTitle && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11.5px] text-[#3F605C] shrink-0">
+                      标题字重
+                    </span>
+                    <div
+                      role="radiogroup"
+                      aria-label="标题字重"
+                      className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-[#EAF3F0] w-[168px]"
+                    >
+                      {TITLE_FONT_WEIGHT_OPTIONS.map((w) => (
+                        <button
+                          key={w}
+                          type="button"
+                          role="radio"
+                          aria-checked={titleFontWeight === w}
+                          onClick={() => onTitleFontWeightChange(w)}
+                          className={`py-1 rounded-lg text-[11px] font-medium transition-all cursor-pointer ${
+                            titleFontWeight === w
+                              ? 'bg-white text-[#078463] shadow-[0_3px_8px_-6px_rgba(8,132,99,0.35)]'
+                              : 'text-[#657E7C] hover:text-[#1E4340]'
+                          }`}
+                        >
+                          {w}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 

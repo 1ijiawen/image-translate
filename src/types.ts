@@ -12,6 +12,8 @@ export type TextAlign = 'left' | 'center' | 'right';
 /** Normalized bounding box [x0, y0, x1, y1], each value in 0..1 relative to the image. */
 export type NormalizedBBox = [number, number, number, number];
 
+export type TitleFontWeight = 600 | 700 | 800 | 900;
+
 /**
  * Deterministic title typography shared by every screenshot of the same target language.
  * Sizes are expressed as ratios so the same design survives different output resolutions.

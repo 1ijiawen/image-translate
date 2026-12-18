@@ -14,6 +14,7 @@ import type {
   ResolutionTier,
   ServerConfig,
   SharedTitleStyle,
+  TitleFontWeight,
   TranslationMode,
   TranslationResultItem,
   UploadedImage,
@@ -50,6 +51,8 @@ import {
   type SizeFitMode,
 } from './utils/imageResize';
 import {
+  DEFAULT_TITLE_FONT_WEIGHT,
+  normalizeTitleFontWeight,
   planTitleOverlays,
   renderTitleOverlayOnImage,
   type TitleLayoutEntry,
@@ -262,6 +265,9 @@ export function App() {
   // Multi-image mode: render the translated headline with a deterministic, shared typography
   // overlay so every image of the same target language uses the same font / size / layout.
   const [programmaticTitle, setProgrammaticTitle] = useState<boolean>(false);
+  const [titleFontWeight, setTitleFontWeight] = useState<TitleFontWeight>(
+    DEFAULT_TITLE_FONT_WEIGHT
+  );
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
   const [cardEditConfig, setCardEditConfig] = useState<CardEditConfig | null>(null);
   const [copyReviewDialog, setCopyReviewDialog] = useState<{
@@ -1336,7 +1342,8 @@ export function App() {
   const planTitleOverlaysForItems = useCallback(
     async (
       items: TranslationResultItem[],
-      getPlan: (item: TranslationResultItem) => LockedTranslationPlan | undefined
+      getPlan: (item: TranslationResultItem) => LockedTranslationPlan | undefined,
+      fontWeightOverride?: TitleFontWeight
     ): Promise<Map<string, TitleOverlayPlan>> => {
       const entries: TitleLayoutEntry[] = [];
       for (const it of items) {
@@ -1357,9 +1364,12 @@ export function App() {
           preferredStyles[r.language.code] = r.titleStyle;
         }
       }
-      return planTitleOverlays(entries, { preferredStyles });
+      return planTitleOverlays(entries, {
+        preferredStyles,
+        fontWeight: fontWeightOverride ?? titleFontWeight,
+      });
     },
-    [buildTitleLayoutEntry]
+    [buildTitleLayoutEntry, titleFontWeight]
   );
 
   const translateSingleItem = useCallback(
@@ -2494,7 +2504,10 @@ export function App() {
       let titleOverlayPlan: TitleOverlayPlan | undefined;
       if (overlayEnabledForRetry && plan) {
         try {
-          const overlayMap = await planTitleOverlaysForItems([item], () => plan);
+          const retryWeight = item.titleStyle?.fontWeight
+            ? normalizeTitleFontWeight(item.titleStyle.fontWeight)
+            : titleFontWeight;
+          const overlayMap = await planTitleOverlaysForItems([item], () => plan, retryWeight);
           titleOverlayPlan = overlayMap.get(item.id);
         } catch (overlayErr) {
           console.warn('[titleOverlay] 重试时标题排版预计算失败，回退到提示词驱动标题', overlayErr);
@@ -2636,7 +2649,8 @@ export function App() {
         try {
           const overlayMap = await planTitleOverlaysForItems(
             [itemToRun],
-            () => plan
+            () => plan,
+            titleFontWeight
           );
           titleOverlayPlan = overlayMap.get(itemToRun.id);
         } catch (overlayErr) {
@@ -3051,6 +3065,8 @@ export function App() {
           onAutoQcAfterRenderChange={setAutoQcAfterRender}
           programmaticTitle={programmaticTitle}
           onProgrammaticTitleChange={setProgrammaticTitle}
+          titleFontWeight={titleFontWeight}
+          onTitleFontWeightChange={setTitleFontWeight}
           matchSourceSize={matchSourceSize}
           onMatchSourceSizeChange={setMatchSourceSize}
           sizeFitMode={sizeFitMode}

@@ -3,13 +3,22 @@ import type {
   NormalizedBBox,
   SharedTitleStyle,
   TextAlign,
+  TitleFontWeight,
 } from '../types';
 import { encodeCanvasByFormat } from './imageResize';
 
-const TITLE_FONT_WEIGHT = 600;
+export const TITLE_FONT_WEIGHT_OPTIONS: readonly TitleFontWeight[] = [600, 700, 800, 900];
+export const DEFAULT_TITLE_FONT_WEIGHT: TitleFontWeight = 600;
 const TITLE_LINE_HEIGHT_RATIO = 1.12;
 const MAX_TITLE_LINES = 4;
 const RTL_LANG_CODES = new Set(['ar', 'he', 'ur']);
+
+export function normalizeTitleFontWeight(weight?: number): TitleFontWeight {
+  if (weight === 600 || weight === 700 || weight === 800 || weight === 900) {
+    return weight;
+  }
+  return DEFAULT_TITLE_FONT_WEIGHT;
+}
 
 const LANGUAGE_FONT_FAMILY: Record<string, string> = {
   'zh-CN': 'Noto Sans SC',
@@ -71,20 +80,32 @@ function getFontFamily(languageCode: string): string {
   return LANGUAGE_FONT_FAMILY[languageCode] || 'Noto Sans';
 }
 
-function fontSpec(family: string, px: number): string {
-  return `${TITLE_FONT_WEIGHT} ${px}px "${family}", "Noto Sans", sans-serif`;
+function fontSpec(
+  family: string,
+  px: number,
+  weight: TitleFontWeight = DEFAULT_TITLE_FONT_WEIGHT
+): string {
+  return `${weight} ${px}px "${family}", "Noto Sans", sans-serif`;
 }
 
-function measureWidthAt1000(text: string, family: string): number {
+function measureWidthAt1000(
+  text: string,
+  family: string,
+  weight: TitleFontWeight = DEFAULT_TITLE_FONT_WEIGHT
+): number {
   const ctx = getMeasureContext();
   if (!ctx) return text.length * 600;
-  ctx.font = fontSpec(family, 1000);
+  ctx.font = fontSpec(family, 1000, weight);
   return ctx.measureText(text).width;
 }
 
-async function ensureFontLoaded(family: string, text: string): Promise<boolean> {
+async function ensureFontLoaded(
+  family: string,
+  text: string,
+  weight: TitleFontWeight = DEFAULT_TITLE_FONT_WEIGHT
+): Promise<boolean> {
   if (typeof document === 'undefined' || !document.fonts) return false;
-  const spec = fontSpec(family, 100);
+  const spec = fontSpec(family, 100, weight);
   try {
     const loaded = await document.fonts.load(spec, text);
     if (loaded.length > 0) return true;
@@ -147,6 +168,7 @@ function reflowTitleLines(
   targetText: string,
   desiredLineCount: number,
   family: string,
+  weight: TitleFontWeight = DEFAULT_TITLE_FONT_WEIGHT,
   options: { forceBalance?: boolean } = {}
 ): string[] {
   const existing = splitTitleLines(targetText);
@@ -173,7 +195,11 @@ function reflowTitleLines(
     const key = `${start}:${end}`;
     const cached = lineCache.get(key);
     if (cached !== undefined) return cached;
-    const width = measureWidthAt1000(tokens.slice(start, end).join(separator), family);
+    const width = measureWidthAt1000(
+      tokens.slice(start, end).join(separator),
+      family,
+      weight
+    );
     lineCache.set(key, width);
     return width;
   };
@@ -283,13 +309,14 @@ function maxSafeWidthRatioForEntry(
   entry: TitleLayoutEntry,
   lines: string[],
   family: string,
+  weight: TitleFontWeight,
   textAlign: TextAlign
 ): number {
   const width = entry.width;
   if (width <= 0 || lines.length === 0) return 0.01;
   const maxLineWidthAt1000 = Math.max(
     1,
-    ...lines.map((line) => measureWidthAt1000(line, family))
+    ...lines.map((line) => measureWidthAt1000(line, family, weight))
   );
   const availableWidthPx = computeAvailableWidthPx(entry, textAlign);
   const fitPx = (availableWidthPx * 0.98) / (maxLineWidthAt1000 / 1000);
@@ -372,7 +399,10 @@ function loadImage(src: string): Promise<HTMLImageElement> {
  */
 export async function planTitleOverlays(
   entries: TitleLayoutEntry[],
-  options: { preferredStyles?: Record<string, SharedTitleStyle> } = {}
+  options: {
+    preferredStyles?: Record<string, SharedTitleStyle>;
+    fontWeight?: TitleFontWeight;
+  } = {}
 ): Promise<Map<string, TitleOverlayPlan>> {
   const plans = new Map<string, TitleOverlayPlan>();
   const groups = new Map<string, TitleLayoutEntry[]>();
@@ -387,11 +417,12 @@ export async function planTitleOverlays(
   for (const [languageCode, group] of groups) {
     const preferred = options.preferredStyles?.[languageCode];
     const family = preferred?.fontId || getFontFamily(languageCode);
+    const resolvedWeight = normalizeTitleFontWeight(options.fontWeight ?? preferred?.fontWeight);
     const validEntries: TitleLayoutEntry[] = [];
     for (const entry of group) {
       const bbox = clampBBox(entry.bbox);
       if (!bbox) continue;
-      const loaded = await ensureFontLoaded(family, entry.targetText);
+      const loaded = await ensureFontLoaded(family, entry.targetText, resolvedWeight);
       if (!loaded) continue;
       validEntries.push({ ...entry, bbox });
     }
@@ -411,21 +442,32 @@ export async function planTitleOverlays(
     for (const entry of validEntries) {
       const sourceLines = splitTitleLines(entry.sourceText);
       const sourceLineCount = Math.max(1, Math.min(MAX_TITLE_LINES, sourceLines.length || 1));
-      let lines = reflowTitleLines(entry.targetText, sourceLineCount, family);
+      let lines = reflowTitleLines(entry.targetText, sourceLineCount, family, resolvedWeight);
       if (lines.length === 0) continue;
       const textAlign: TextAlign =
         entry.textAlign === 'left' || entry.textAlign === 'right' ? entry.textAlign : 'center';
       const origRatio = estimateOriginalFontRatio(entry, sourceLineCount);
-      let widthRatio = maxSafeWidthRatioForEntry(entry, lines, family, textAlign);
+      let widthRatio = maxSafeWidthRatioForEntry(
+        entry,
+        lines,
+        family,
+        resolvedWeight,
+        textAlign
+      );
       if (sourceLineCount > 1 && widthRatio < origRatio) {
-        const balanced = reflowTitleLines(entry.targetText, sourceLineCount, family, {
-          forceBalance: true,
-        });
+        const balanced = reflowTitleLines(
+          entry.targetText,
+          sourceLineCount,
+          family,
+          resolvedWeight,
+          { forceBalance: true }
+        );
         if (balanced.length > 0) {
           const balancedWidthRatio = maxSafeWidthRatioForEntry(
             entry,
             balanced,
             family,
+            resolvedWeight,
             textAlign
           );
           if (balancedWidthRatio > widthRatio * 1.03) {
@@ -453,12 +495,13 @@ export async function planTitleOverlays(
     if (
       preferred &&
       preferred.fontId === family &&
+      normalizeTitleFontWeight(preferred.fontWeight) === resolvedWeight &&
       Number.isFinite(preferred.fontSizeRatio) &&
       preferred.fontSizeRatio > 0
     ) {
       style = {
         ...preferred,
-        fontWeight: TITLE_FONT_WEIGHT,
+        fontWeight: resolvedWeight,
         lineHeightRatio: preferred.lineHeightRatio || TITLE_LINE_HEIGHT_RATIO,
         direction,
       };
@@ -481,7 +524,7 @@ export async function planTitleOverlays(
       const fontSizeRatio = Math.max(0.008, Math.min(targetRatio, safetyCap));
       style = {
         fontId: family,
-        fontWeight: TITLE_FONT_WEIGHT,
+        fontWeight: resolvedWeight,
         fontSizeRatio: Number.isFinite(fontSizeRatio) ? fontSizeRatio : 0.02,
         lineHeightRatio: TITLE_LINE_HEIGHT_RATIO,
         direction,
@@ -521,7 +564,8 @@ export async function renderTitleOverlayOnImage(
   plan: TitleOverlayPlan,
   format: ExportImageFormat = 'png'
 ): Promise<string> {
-  const loadedOk = await ensureFontLoaded(plan.style.fontId, plan.lines.join(' '));
+  const weight = normalizeTitleFontWeight(plan.style.fontWeight);
+  const loadedOk = await ensureFontLoaded(plan.style.fontId, plan.lines.join(' '), weight);
   if (!loadedOk) {
     throw new Error(`标题字体加载失败：${plan.style.fontId}`);
   }
@@ -536,7 +580,7 @@ export async function renderTitleOverlayOnImage(
 
   ctx.drawImage(img, 0, 0, width, height);
   const fontPx = Math.max(8, plan.style.fontSizeRatio * width);
-  ctx.font = fontSpec(plan.style.fontId, fontPx);
+  ctx.font = fontSpec(plan.style.fontId, fontPx, weight);
   ctx.textBaseline = 'middle';
   ctx.direction = plan.direction;
   ctx.textAlign = plan.textAlign;
