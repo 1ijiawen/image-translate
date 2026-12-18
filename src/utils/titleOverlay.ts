@@ -146,10 +146,11 @@ function tokenizeTitle(text: string): TitleTokens {
 function reflowTitleLines(
   targetText: string,
   desiredLineCount: number,
-  family: string
+  family: string,
+  options: { forceBalance?: boolean } = {}
 ): string[] {
   const existing = splitTitleLines(targetText);
-  if (existing.length === desiredLineCount) return existing;
+  if (!options.forceBalance && existing.length === desiredLineCount) return existing;
   if (normalizedEmpty(targetText)) return existing;
 
   const { tokens, separator } = tokenizeTitle(targetText);
@@ -232,20 +233,88 @@ function clampBBox(raw: NormalizedBBox): NormalizedBBox | null {
   return [x0, y0, x1, y1];
 }
 
-function fitRatioForEntry(entry: TitleLayoutEntry, lines: string[], family: string): number {
+function estimateScriptInkRatio(text: string): number {
+  const flat = String(text || '').replace(/\s+/g, '');
+  if (!flat) return 0.9;
+  if (hasCjkScript(flat) || /[\u0600-\u06FF\u0900-\u097F\u0E00-\u0E7F]/.test(flat)) {
+    return 0.9;
+  }
+  return /[gjpqyçğş,;()[\]{}]/.test(flat) ? 0.88 : 0.8;
+}
+
+function estimateOriginalFontRatio(entry: TitleLayoutEntry, lineCount: number): number {
   const width = entry.width;
   const height = entry.height;
-  if (width <= 0 || height <= 0 || lines.length === 0) return 0.01;
+  if (width <= 0 || height <= 0) return 0.01;
+  const bboxHeightPx = Math.max(1, (entry.bbox[3] - entry.bbox[1]) * height);
+  const inkRatio = estimateScriptInkRatio(entry.sourceText);
+  const verticalSpanFactor = Math.max(
+    0.75,
+    (Math.max(1, lineCount) - 1) * TITLE_LINE_HEIGHT_RATIO + inkRatio
+  );
+  const origPx = Math.min(bboxHeightPx / verticalSpanFactor, width * 0.2);
+  return Math.max(0.008, origPx / width);
+}
+
+function computeAvailableWidthPx(entry: TitleLayoutEntry, textAlign: TextAlign): number {
+  const width = entry.width;
+  const [x0, , x1] = entry.bbox;
+  const bboxWidthPx = Math.max(1, (x1 - x0) * width);
+  const edgeMarginPx = width * 0.05;
+
+  if (textAlign === 'left') {
+    const maxToRight = Math.max(bboxWidthPx, width - edgeMarginPx - x0 * width);
+    return x1 >= 0.55 ? maxToRight : Math.min(maxToRight, bboxWidthPx * 1.45);
+  }
+  if (textAlign === 'right') {
+    const maxToLeft = Math.max(bboxWidthPx, x1 * width - edgeMarginPx);
+    return x0 <= 0.45 ? maxToLeft : Math.min(maxToLeft, bboxWidthPx * 1.45);
+  }
+
+  const centerX = ((x0 + x1) / 2) * width;
+  const maxSymmetric = Math.max(
+    0,
+    2 * Math.min(centerX - edgeMarginPx, width - edgeMarginPx - centerX)
+  );
+  return Math.max(bboxWidthPx, maxSymmetric);
+}
+
+function maxSafeWidthRatioForEntry(
+  entry: TitleLayoutEntry,
+  lines: string[],
+  family: string,
+  textAlign: TextAlign
+): number {
+  const width = entry.width;
+  if (width <= 0 || lines.length === 0) return 0.01;
   const maxLineWidthAt1000 = Math.max(
     1,
     ...lines.map((line) => measureWidthAt1000(line, family))
   );
-  const bboxWidthPx = Math.max(1, (entry.bbox[2] - entry.bbox[0]) * width);
-  const bboxHeightPx = Math.max(1, (entry.bbox[3] - entry.bbox[1]) * height);
-  const byWidth = (bboxWidthPx * 0.96) / (maxLineWidthAt1000 / 1000);
-  const byHeight =
-    (bboxHeightPx * 0.94) / (Math.max(1, lines.length) * TITLE_LINE_HEIGHT_RATIO);
-  const fitPx = Math.min(byWidth, byHeight, width * 0.2);
+  const availableWidthPx = computeAvailableWidthPx(entry, textAlign);
+  const fitPx = (availableWidthPx * 0.98) / (maxLineWidthAt1000 / 1000);
+  return Math.max(0.008, Math.min(fitPx, width * 0.2) / width);
+}
+
+function maxSafeVerticalCanvasRatioForEntry(
+  entry: TitleLayoutEntry,
+  lines: string[]
+): number {
+  const width = entry.width;
+  const height = entry.height;
+  if (width <= 0 || height <= 0 || lines.length === 0) return 0.01;
+  const centerY = ((entry.bbox[1] + entry.bbox[3]) / 2) * height;
+  const edgeMarginY = height * 0.02;
+  const maxSpanPx = Math.max(
+    1,
+    2 * Math.min(centerY - edgeMarginY, height - edgeMarginY - centerY)
+  );
+  const targetSpanFactor = Math.max(
+    0.75,
+    (Math.max(1, lines.length) - 1) * TITLE_LINE_HEIGHT_RATIO +
+      estimateScriptInkRatio(lines.join(''))
+  );
+  const fitPx = Math.min(maxSpanPx / targetSpanFactor, width * 0.2);
   return Math.max(0.008, fitPx / width);
 }
 
@@ -328,13 +397,52 @@ export async function planTitleOverlays(
     }
     if (validEntries.length === 0) continue;
 
-    const lineMap = new Map<string, { lines: string[]; sourceLineCount: number }>();
+    const lineMap = new Map<
+      string,
+      {
+        lines: string[];
+        sourceLineCount: number;
+        textAlign: TextAlign;
+        origRatio: number;
+        widthRatio: number;
+        verticalCanvasRatio: number;
+      }
+    >();
     for (const entry of validEntries) {
       const sourceLines = splitTitleLines(entry.sourceText);
       const sourceLineCount = Math.max(1, Math.min(MAX_TITLE_LINES, sourceLines.length || 1));
-      const lines = reflowTitleLines(entry.targetText, sourceLineCount, family);
+      let lines = reflowTitleLines(entry.targetText, sourceLineCount, family);
       if (lines.length === 0) continue;
-      lineMap.set(entry.key, { lines, sourceLineCount });
+      const textAlign: TextAlign =
+        entry.textAlign === 'left' || entry.textAlign === 'right' ? entry.textAlign : 'center';
+      const origRatio = estimateOriginalFontRatio(entry, sourceLineCount);
+      let widthRatio = maxSafeWidthRatioForEntry(entry, lines, family, textAlign);
+      if (sourceLineCount > 1 && widthRatio < origRatio) {
+        const balanced = reflowTitleLines(entry.targetText, sourceLineCount, family, {
+          forceBalance: true,
+        });
+        if (balanced.length > 0) {
+          const balancedWidthRatio = maxSafeWidthRatioForEntry(
+            entry,
+            balanced,
+            family,
+            textAlign
+          );
+          if (balancedWidthRatio > widthRatio * 1.03) {
+            lines = balanced;
+            widthRatio = balancedWidthRatio;
+          }
+        }
+      }
+      const verticalCanvasRatio = maxSafeVerticalCanvasRatioForEntry(entry, lines);
+      lineMap.set(entry.key, {
+        lines,
+        sourceLineCount,
+        textAlign,
+        origRatio,
+        widthRatio,
+        verticalCanvasRatio,
+      });
     }
     if (lineMap.size === 0) continue;
 
@@ -355,15 +463,26 @@ export async function planTitleOverlays(
         direction,
       };
     } else {
-      let minRatio = Number.POSITIVE_INFINITY;
-      for (const entry of usableEntries) {
-        const info = lineMap.get(entry.key)!;
-        minRatio = Math.min(minRatio, fitRatioForEntry(entry, info.lines, family));
-      }
+      const origRatios = usableEntries.map((entry) => lineMap.get(entry.key)!.origRatio);
+      const sortedOrig = [...origRatios].sort((a, b) => a - b);
+      const mid = Math.floor(sortedOrig.length / 2);
+      const medianOrigRatio =
+        sortedOrig.length % 2 === 1
+          ? sortedOrig[mid]
+          : (sortedOrig[mid - 1] + sortedOrig[mid]) / 2;
+      const verticalGuard = Math.min(...origRatios.map((r) => r * 1.25));
+      const targetRatio = Math.min(medianOrigRatio, verticalGuard);
+      const safetyCap = Math.min(
+        ...usableEntries.map((entry) => {
+          const metrics = lineMap.get(entry.key)!;
+          return Math.min(metrics.widthRatio, metrics.verticalCanvasRatio, 0.2);
+        })
+      );
+      const fontSizeRatio = Math.max(0.008, Math.min(targetRatio, safetyCap));
       style = {
         fontId: family,
         fontWeight: TITLE_FONT_WEIGHT,
-        fontSizeRatio: Number.isFinite(minRatio) ? minRatio : 0.02,
+        fontSizeRatio: Number.isFinite(fontSizeRatio) ? fontSizeRatio : 0.02,
         lineHeightRatio: TITLE_LINE_HEIGHT_RATIO,
         direction,
       };
@@ -372,8 +491,6 @@ export async function planTitleOverlays(
     for (const entry of usableEntries) {
       const info = lineMap.get(entry.key)!;
       const textColor = await resolveTextColor(entry);
-      const textAlign: TextAlign =
-        entry.textAlign === 'left' || entry.textAlign === 'right' ? entry.textAlign : 'center';
       plans.set(entry.key, {
         key: entry.key,
         languageCode,
@@ -386,7 +503,7 @@ export async function planTitleOverlays(
         sourceLineCount: info.sourceLineCount,
         style,
         textColor,
-        textAlign,
+        textAlign: info.textAlign,
         direction,
       });
     }
