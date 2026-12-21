@@ -32,6 +32,7 @@ import type {
 } from '../types';
 import { convertDataUriFormat, inferImageFormatFromSource } from '../utils/imageResize';
 import { CompareSlider } from './CompareSlider';
+import { SiteFooter } from './SiteFooter';
 
 interface WorkspaceCanvasProps {
   mode: TranslationMode;
@@ -495,6 +496,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
             </span>
           </div>
         </div>
+        <SiteFooter />
       </main>
     );
   }
@@ -666,6 +668,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
             className="max-h-full max-w-full object-contain pointer-events-none"
           />
         </div>
+        <SiteFooter />
       </main>
     );
   }
@@ -1322,7 +1325,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
         onClick={() => {
           if (selectedCardId) onSelectCard(null);
         }}
-        className="flex-1 overflow-y-auto p-4 xl:p-5 space-y-6"
+        className="flex-1 overflow-y-auto px-4 pt-4 pb-12 xl:px-5 xl:pt-5 xl:pb-12 space-y-6"
       >
         {filteredResults.length === 0 ? (
           <div className="mx-auto mt-10 w-full max-w-md rounded-2xl border border-dashed border-[#BFE8D8] bg-white/85 px-6 py-9 text-center shadow-[0_16px_36px_-30px_rgba(8,132,99,0.35)]">
@@ -1377,6 +1380,8 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
           </div>
         )}
       </div>
+
+      <SiteFooter />
 
       {/* Lightbox Modal with Zoomable Interactive Compare Slider */}
       {lightboxItem && lightboxItem.outputUrl && (

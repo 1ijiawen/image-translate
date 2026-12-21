@@ -63,7 +63,6 @@ import {
   sanitizeLangCodes,
 } from './utils/languagePresets';
 import { TopNav } from './components/TopNav';
-import { SiteFooter } from './components/SiteFooter';
 import { HistorySidebar } from './components/HistorySidebar';
 import { ControlPanel } from './components/ControlPanel';
 import { WorkspaceCanvas } from './components/WorkspaceCanvas';
@@ -3077,8 +3076,6 @@ export function App() {
         />
       </div>
 
-      <SiteFooter />
-
       {/* Modals & Drawers */}
       <MoreLanguagesModal
         open={showMoreLangs}
@@ -3144,7 +3141,7 @@ export function App() {
 
       {/* Minimal Toast */}
       {toast && (
-        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 w-max max-w-[min(520px,calc(100vw-2rem))]">
+        <div className="fixed bottom-5 lg:bottom-16 left-1/2 -translate-x-1/2 z-50 w-max max-w-[min(520px,calc(100vw-2rem))]">
           <div
             className={`px-4 py-2 rounded-lg shadow-lg text-[12.5px] font-medium flex items-start gap-2.5 ${
               toast.type === 'error'
