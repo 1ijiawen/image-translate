@@ -63,6 +63,7 @@ import {
   sanitizeLangCodes,
 } from './utils/languagePresets';
 import { TopNav } from './components/TopNav';
+import { SiteFooter } from './components/SiteFooter';
 import { HistorySidebar } from './components/HistorySidebar';
 import { ControlPanel } from './components/ControlPanel';
 import { WorkspaceCanvas } from './components/WorkspaceCanvas';
@@ -3075,6 +3076,8 @@ export function App() {
           onNewTask={handleNewTask}
         />
       </div>
+
+      <SiteFooter />
 
       {/* Modals & Drawers */}
       <MoreLanguagesModal
